@@ -95,7 +95,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: production
-      url: https://workboard.alexanderclaes.be
+      url: https://workboard.alexanderclaes.com
     concurrency:
       group: workboard-production
       cancel-in-progress: false
@@ -140,4 +140,4 @@ jobs:
         env:
           SMOKE_EMAIL: ${{ secrets.SMOKE_EMAIL }}
           SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD }}
-        run: python3 deploy/smoke-test.py https://workboard.alexanderclaes.be --check-auth
+        run: python3 deploy/smoke-test.py https://workboard.alexanderclaes.com --check-auth
