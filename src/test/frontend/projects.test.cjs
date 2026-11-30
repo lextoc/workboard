@@ -17,7 +17,7 @@ let origin;
 before(async () => {
     server = http.createServer(async (request, response) => {
         const files = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css', '/picker.js': 'picker.js' };
-        const file = files[request.url];
+        const file = files[new URL(request.url, 'http://localhost').pathname];
         if (!file) {
             response.writeHead(404).end();
             return;
