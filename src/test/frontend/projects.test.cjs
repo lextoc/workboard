@@ -151,6 +151,12 @@ async function workspace(t, options = {}) {
             const end = Date.parse(url.searchParams.get('end'));
             return reply((state.timeEntries ?? []).filter(entry => Date.parse(entry.startTime) < end && Date.parse(entry.endTime) > start));
         }
+        if (resource === 'time-entries' && method === 'DELETE') {
+            const entry = (state.timeEntries ?? []).find(item => item.id === id);
+            if (String(entry?.version) !== url.searchParams.get('version')) return reply({ message: 'Stale entry.' }, 409);
+            state.timeEntries = state.timeEntries.filter(item => item.id !== id);
+            return route.fulfill({ status: 204 });
+        }
         if (resource === 'tickets') {
             const lookupTickets = [...state.tickets, ...(state.historicalTickets ?? [])];
             if (method === 'GET' && id === 'time-totals') return reply([]);
@@ -1370,6 +1376,69 @@ test('edits ticket status and blocking from a mobile calendar entry, then return
     await expect(editor.locator('#entry-selected-ticket-title')).toContainText('In progress');
     assert.equal(state.writes.length, 1);
     assert.equal(state.writes[0].resource, 'tickets');
+});
+
+test('opens Calendar and Timesheets actions by right click or keyboard and confirms deletion', async t => {
+    const { page, state } = await workspace(t, {
+        now: '2026-02-04T12:00:00Z',
+        context: { timezoneId: 'UTC', viewport: { width: 1440, height: 900 } },
+        state: {
+            timeEntries: [{ id: 'report-log', projectId, ticketId: assignedId, version: 3,
+                activityTitle: 'Investigate report', startTime: '2026-02-04T09:00:00Z', endTime: '2026-02-04T10:00:00Z' }]
+        }
+    });
+    await chooseWorkspace(page, '#show-calendar');
+    const event = page.getByRole('button', { name: /Edit calendar entry: Investigate report/ });
+    await event.click({ button: 'right' });
+    const menu = page.getByRole('menu', { name: 'Actions for Investigate report' });
+    await expect(menu.getByRole('menuitem', { name: 'Edit entry' })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.getByRole('menuitem', { name: 'Duplicate entry' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    const copy = page.getByRole('dialog', { name: 'Duplicate time entry' });
+    await expect(copy.getByRole('textbox', { name: 'Activity title' })).toHaveValue('Investigate report');
+    await copy.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
+    await expect(copy).toBeHidden();
+    assert.equal(state.writes.length, 0);
+
+    await event.press('Shift+F10');
+    await menu.getByRole('menuitem', { name: 'Ticket history' }).click();
+    const history = page.getByRole('dialog', { name: 'Time history' });
+    await expect(history.getByRole('heading', { name: 'Assigned task' })).toBeVisible();
+    await history.getByRole('button', { name: 'Close time history' }).click();
+    await expect(event).toBeFocused();
+
+    await chooseWorkspace(page, '#show-timesheets');
+    const rowEdit = page.getByRole('button', { name: 'Edit time entry: Investigate report' });
+    await rowEdit.press('Shift+F10');
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(rowEdit).toBeFocused();
+    await page.locator('#time-entries [data-entry-id=report-log] .time-entry-title').click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Delete entry' }).click();
+    const confirm = page.getByRole('dialog', { name: 'Delete time entry?' });
+    await expect(confirm).toBeVisible();
+    assert.equal(state.writes.length, 0);
+    await confirm.getByRole('button', { name: 'Delete time entry', exact: true }).click();
+    await expect(rowEdit).toBeHidden();
+    assert.equal(state.timeEntries.length, 0);
+    assert.deepEqual(state.writes.map(({ resource, id, method }) => ({ resource, id, method })),
+        [{ resource: 'time-entries', id: 'report-log', method: 'DELETE' }]);
+});
+
+test('right-clicks a board ticket to rename it using the existing actions panel', async t => {
+    const { page, state } = await workspace(t);
+    const card = page.locator('[data-ticket-id="' + assignedId + '"]');
+    await card.getByRole('button', { name: /Edit title of ticket/ }).click({ button: 'right' });
+    const rename = card.getByRole('button', { name: 'Rename ticket', exact: true });
+    await expect(rename).toBeFocused();
+    await rename.click();
+    const editor = card.locator('textarea[name="title"]');
+    await editor.fill('Renamed from context menu');
+    await card.getByRole('button', { name: /Save title for ticket/ }).click();
+    await expect(card).toContainText('Renamed from context menu');
+    assert.equal(state.tickets.find(ticket => ticket.id === assignedId).title, 'Renamed from context menu');
 });
 
 test('opens the command palette with Ctrl+K from Timesheets and restores the previous focus on close', async t => {

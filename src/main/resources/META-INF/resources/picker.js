@@ -19,6 +19,105 @@ function positionPickerPanel(trigger, panel, { minWidth, maxHeight, blockAnchor 
     panel.style.top = `${flip ? block.top - panel.getBoundingClientRect().height - 6 : block.bottom + 6}px`;
 }
 
+function positionContextPanel(panel, { x, y }) {
+    const viewport = window.visualViewport;
+    const left = (viewport?.offsetLeft ?? 0) + 8;
+    const top = (viewport?.offsetTop ?? 0) + 8;
+    const width = (viewport?.width ?? window.innerWidth) - 16;
+    const height = (viewport?.height ?? window.innerHeight) - 16;
+    panel.style.width = Math.min(240, width) + 'px';
+    panel.style.maxHeight = height + 'px';
+    const bounds = panel.getBoundingClientRect();
+    panel.style.left = Math.max(left, Math.min(x, left + width - bounds.width)) + 'px';
+    panel.style.top = Math.max(top, Math.min(y, top + height - bounds.height)) + 'px';
+}
+
+function bindItemContext(target, anchor, open) {
+    const ignored = 'a, input, textarea, project-picker, [contenteditable]';
+    target.addEventListener('contextmenu', event => {
+        if (event.defaultPrevented || event.pointerType === 'touch' || event.target.closest(ignored)) return;
+        const bounds = anchor.getBoundingClientRect();
+        const point = event.clientX || event.clientY
+            ? { x: event.clientX, y: event.clientY }
+            : { x: bounds.left, y: bounds.bottom };
+        if (open(point)) event.preventDefault();
+    });
+    target.addEventListener('keydown', event => {
+        if ((event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))
+            || event.target.closest(ignored)) return;
+        const bounds = anchor.getBoundingClientRect();
+        if (open({ x: bounds.left, y: bounds.bottom })) event.preventDefault();
+    });
+}
+
+function createItemContextMenu() {
+    const panel = document.createElement('div');
+    panel.className = 'item-context-menu';
+    panel.setAttribute('popover', 'manual');
+    panel.setAttribute('role', 'menu');
+    let anchor;
+
+    function close(restoreFocus = false) {
+        if (!panel.matches(':popover-open')) return;
+        panel.hidePopover();
+        if (restoreFocus) anchor?.focus({ preventScroll: true });
+    }
+
+    document.addEventListener('pointerdown', event => {
+        if (!panel.contains(event.target)) close();
+    }, true);
+    document.addEventListener('scroll', event => {
+        if (!panel.contains(event.target)) close(true);
+    }, true);
+    window.addEventListener('resize', () => close(true));
+
+    panel.addEventListener('keydown', event => {
+        const items = [...panel.querySelectorAll('button')];
+        const index = items.indexOf(document.activeElement);
+        const next = {
+            ArrowDown: (index + 1) % items.length,
+            ArrowUp: (index - 1 + items.length) % items.length,
+            Home: 0,
+            End: items.length - 1
+        }[event.key];
+        if (next !== undefined) {
+            event.preventDefault();
+            items[next].focus();
+        } else if (event.key === 'Escape') {
+            event.preventDefault();
+            close(true);
+        } else if (event.key === 'Tab') {
+            close(true);
+        }
+    });
+
+    return {
+        open(source, point, label, actions) {
+            close();
+            anchor = source;
+            (source.closest('dialog') ?? document.body).append(panel);
+            panel.setAttribute('aria-label', label);
+            panel.replaceChildren(...actions.map(({ label, icon, run, danger }) => {
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.className = danger ? 'quiet danger' : 'quiet';
+                item.setAttribute('role', 'menuitem');
+                item.append(createIcon(icon), document.createTextNode(label));
+                item.addEventListener('click', () => {
+                    close(true);
+                    run();
+                });
+                return item;
+            }));
+            panel.showPopover({ source });
+            positionContextPanel(panel, point);
+            panel.firstElementChild.focus({ preventScroll: true });
+            return true;
+        },
+        close
+    };
+}
+
 class ProjectPicker extends HTMLElement {
     static observedAttributes = ['required', 'aria-describedby', 'aria-invalid', 'disabled'];
 

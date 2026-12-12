@@ -912,15 +912,25 @@ function ticketCard(ticket) {
         trigger.setAttribute('aria-expanded', 'false');
     };
     trigger.addEventListener('close-ticket-menu', closeMenu);
-    const openMenu = () => {
+    const openMenu = (point = null) => {
         clearTimeout(hoverTimer);
         clearTimeout(leaveTimer);
-        if (!trigger.getClientRects().length || refreshing || pendingTickets.has(id) || editingTickets.has(id)) return;
+        if (!trigger.getClientRects().length || refreshing || pendingTickets.has(id) || editingTickets.has(id)) return false;
         closeTicketMenus(trigger);
         if (!isMenuOpen()) panel.showPopover();
-        positionPickerPanel(trigger, panel, { minWidth: 240, maxHeight: 420, alignEnd: true });
+        if (point) positionContextPanel(panel, point);
+        else positionPickerPanel(trigger, panel, { minWidth: 240, maxHeight: 420, alignEnd: true });
         trigger.setAttribute('aria-expanded', 'true');
+        return true;
     };
+    const rename = actionButton('Rename ticket', 'edit', 'quiet ticket-rename-action');
+    rename.addEventListener('click', () => openInlineEditor(id, 'title'));
+    panel.append(rename);
+    bindItemContext(card, title, point => {
+        if (!openMenu(point)) return false;
+        rename.focus({ preventScroll: true });
+        return true;
+    });
     trigger.addEventListener('click', () => {
         if (isMenuOpen()) closeMenu();
         else openMenu();

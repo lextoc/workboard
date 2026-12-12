@@ -160,9 +160,11 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         getRange: () => range
     });
 
+    const entryContextMenu = createItemContextMenu();
     const calendar = createTimeCalendar(calendarViewport, {
         localDate, shiftDay, duration, entryTicketLink,
         onEdit: item => openEditor(item),
+        onContext: openEntryContext,
         onCreate: (start, end) => openEditor(null, null, null, { start, end }),
         onDrill: day => navigateCalendar(day, 'day'),
         onMove: moveCalendarEntry,
@@ -370,6 +372,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
                 make('span', 'phone-entry-meta', [time, projects.get(item.projectId)].filter(Boolean).join(' · ')));
             button.append(details, make('span', 'time-entry-duration', duration(Date.parse(item.endTime) - Date.parse(item.startTime))));
             button.addEventListener('click', () => openEditor(item));
+            bindItemContext(button, button, point => openEntryContext(item, button, point));
             const link = entryTicketLink(item, { withIcon: true });
             if (!link) return button;
             const row = make('div', 'phone-entry-with-ticket');
@@ -545,6 +548,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         calendarPanel.close();
         datePanel.close();
         listPanel.close();
+        entryContextMenu.close();
     }
 
     calendarOptions.addEventListener('click', event => {
@@ -577,6 +581,34 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         return first + ' – ' + last;
     }
 
+    async function openEntryHistory(item, trigger) {
+        const expected = revision;
+        try {
+            const ticket = await api('/' + encodeURIComponent(item.ticketId));
+            if (expected === revision && trigger.isConnected && trigger.getClientRects().length && !editor.open) {
+                await showHistory(ticket, trigger);
+            }
+        } catch (error) {
+            if (expected === revision && trigger.isConnected) message(feedback, error.message, true);
+        }
+    }
+
+    function openEntryContext(item, trigger, point) {
+        if (busy || editor.open) return false;
+        const actions = [
+            { label: 'Edit entry', icon: 'edit', run: () => openEditor(item) },
+            { label: 'Duplicate entry', icon: 'copy', run: () => {
+                openEditor(item);
+                if (editor.open && entry === item) startEntryCopy();
+            } }
+        ];
+        if (item.ticketId && !historyDialog.open) {
+            actions.push({ label: 'Ticket history', icon: 'history', run: () => openEntryHistory(item, trigger) });
+        }
+        actions.push({ label: 'Delete entry', icon: 'trash', danger: true, run: () => removeTimeEntry(item) });
+        return entryContextMenu.open(trigger, point, 'Actions for ' + item.activityTitle, actions);
+    }
+
     function entryRow(item, inHistory = false, withFirstDate = inHistory) {
         const row = make('article', 'time-entry');
         const details = make('div', 'time-entry-details');
@@ -594,10 +626,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
             link.addEventListener('click', async () => {
                 link.disabled = true;
                 try {
-                    const ticket = await api('/' + encodeURIComponent(item.ticketId));
-                    if (link.isConnected) await showHistory(ticket, link);
-                } catch (error) {
-                    if (link.isConnected) message(feedback, error.message, true);
+                    await openEntryHistory(item, link);
                 } finally {
                     link.disabled = false;
                 }
@@ -617,7 +646,10 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         edit.addEventListener('click', () => {
             openEditor(item, inHistory && historyTicket?.id === item.ticketId ? historyTicket : null);
         });
-        if (!inHistory || !editor.open) actions.append(edit);
+        if (!inHistory || !editor.open) {
+            actions.append(edit);
+            bindItemContext(row, edit, point => openEntryContext(item, edit, point));
+        }
         row.dataset.entryId = item.id;
         row.append(details, actions);
         return row;
@@ -769,6 +801,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
     });
 
     async function reload() {
+        entryContextMenu.close();
         const request = ++listRequest;
         entryTickets.clear();
         const params = new URLSearchParams({ start: range.start.toISOString(), end: range.end.toISOString() });
@@ -1240,6 +1273,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
 
     function setBusy(value) {
         busy = value;
+        if (value) entryContextMenu.close();
         form.setAttribute('aria-busy', String(value));
         for (const control of form.elements) {
             if ('disabled' in control && !control.closest('project-picker, .date-picker-panel')) control.disabled = value;
@@ -1288,8 +1322,9 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
 
     async function mutate(action, notice) {
         const expected = revision;
+        const status = editor.open ? entryFeedback : historyDialog.open ? historyFeedback : feedback;
         setBusy(true);
-        message(entryFeedback, 'Saving…');
+        message(status, 'Saving…');
         try {
             const saved = await action();
             if (revision !== expected) return;
@@ -1297,7 +1332,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
                 recentProject = saved.projectId;
                 saveViewPreference();
             }
-            editor.close();
+            if (editor.open) editor.close();
             if (historyDialog.open && historyTicket) {
                 void showHistory(historyTicket, historyTrigger, returnFromHistory, saved?.id);
             }
@@ -1317,8 +1352,8 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
             onChange();
         } catch (error) {
             if (revision !== expected) return;
-            message(entryFeedback, error.message, true);
-            reloadEntry.hidden = !(entry && (error.status === 409 || error.status === 404));
+            message(status, error.message, true);
+            reloadEntry.hidden = !(editor.open && entry && (error.status === 409 || error.status === 404));
         } finally {
             if (revision === expected) setBusy(false);
         }
@@ -1367,11 +1402,13 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
             method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
         }, 'time-entries'), 'Time entry saved.');
     });
-    deleteEntry.addEventListener('click', async () => {
-        if (!entry || busy || !await confirmDeletion(entry.activityTitle, 'time entry') || !editor.open) return;
-        const path = '/' + encodeURIComponent(entry.id) + '?' + new URLSearchParams({ version: entry.version });
+    async function removeTimeEntry(item) {
+        const expected = revision;
+        if (!item || busy || !await confirmDeletion(item.activityTitle, 'time entry') || busy || expected !== revision) return;
+        const path = '/' + encodeURIComponent(item.id) + '?' + new URLSearchParams({ version: item.version });
         void mutate(() => api(path, { method: 'DELETE' }, 'time-entries'), 'Time entry deleted.');
-    });
+    }
+    deleteEntry.addEventListener('click', () => removeTimeEntry(entry));
     reloadEntry.addEventListener('click', async () => {
         if (!entry || busy) return;
         const original = entry;
@@ -1411,7 +1448,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         ]);
     }
 
-    duplicateEntry.addEventListener('click', () => {
+    function startEntryCopy() {
         if (!entry || busy) return;
         copySource = entry;
         entry = null;
@@ -1423,7 +1460,8 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         editorHeading.focus({ preventScroll: true });
         editorBody.scrollTop = 0;
         message(entryFeedback, 'Review the copy before saving.');
-    });
+    }
+    duplicateEntry.addEventListener('click', startEntryCopy);
 
     copyToday.addEventListener('click', () => {
         const [start, end] = readEditorTimes();
@@ -1689,6 +1727,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
     });
 
     function reset() {
+        entryContextMenu.close();
         exporter.showPage(false);
         exporter.reset();
         exporter.openAccount(null);
