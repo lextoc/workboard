@@ -1,4 +1,4 @@
-function createTimesheets({ api, getTicketUrlPrefix, getBoardTicket, getProjects, projectsAvailable, onChange, onBusy, onProjectFilter, confirmDeletion }) {
+function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicket, getProjects, projectsAvailable, onChange, onBusy, onProjectFilter, confirmDeletion }) {
     const view = document.querySelector('#timesheets-view');
     const from = document.querySelector('#time-from');
     const through = document.querySelector('#time-through');
@@ -24,6 +24,7 @@ function createTimesheets({ api, getTicketUrlPrefix, getBoardTicket, getProjects
     const ticketChooser = document.querySelector('#entry-ticket-chooser');
     const selectedTicketPanel = document.querySelector('#entry-selected-ticket');
     const changeTicket = document.querySelector('#change-entry-ticket');
+    const editLinkedTicket = document.querySelector('#edit-entry-ticket');
     let selectedTicket;
     let choosingTicket = false;
     const ticketNumber = document.querySelector('#entry-number');
@@ -40,6 +41,15 @@ function createTimesheets({ api, getTicketUrlPrefix, getBoardTicket, getProjects
     const historyFeedback = document.querySelector('#ticket-time-feedback');
     const historyBack = document.querySelector('#back-to-command-palette');
     const logFromHistory = document.querySelector('#log-from-history');
+    const closeHistory = document.querySelector('#close-ticket-time');
+    const editHistoryTicket = document.querySelector('#edit-history-ticket');
+    const historyTicketForm = document.querySelector('#history-ticket-form');
+    const historyTitleInput = document.querySelector('#history-ticket-title');
+    const historyStatusPicker = document.querySelector('#history-ticket-status');
+    const historyBlockedButton = document.querySelector('#history-ticket-blocked');
+    const historyBlockReason = document.querySelector('#history-ticket-block-reason');
+    const historyBlockInput = document.querySelector('#history-ticket-block-note');
+    const historyEditFeedback = document.querySelector('#history-ticket-feedback');
     setLogTimeIcon(logFromHistory);
     const rangeDuration = document.querySelector('#time-range-duration');
     const rangeCount = document.querySelector('#time-range-count');
@@ -90,6 +100,7 @@ function createTimesheets({ api, getTicketUrlPrefix, getBoardTicket, getProjects
     const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
     const weekdayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
     const statusLabels = { TODO: 'To do', DOING: 'In progress', DONE: 'Done' };
+    selectOptions(historyStatusPicker, Object.entries(statusLabels));
 
     let range;
     let entries = [];
@@ -97,6 +108,7 @@ function createTimesheets({ api, getTicketUrlPrefix, getBoardTicket, getProjects
     let entriesReady = false;
     let listRequest = 0;
     let historyRequest = 0;
+    let historyEditBase = null;
     let revision = 0;
     let lookupRequest = 0;
     let lookupTimer;
@@ -605,7 +617,7 @@ function createTimesheets({ api, getTicketUrlPrefix, getBoardTicket, getProjects
         edit.addEventListener('click', () => {
             openEditor(item, inHistory && historyTicket?.id === item.ticketId ? historyTicket : null);
         });
-        actions.append(edit);
+        if (!inHistory || !editor.open) actions.append(edit);
         row.dataset.entryId = item.id;
         row.append(details, actions);
         return row;
@@ -961,6 +973,7 @@ function createTimesheets({ api, getTicketUrlPrefix, getBoardTicket, getProjects
         ticketNumber.required = linkMode.value === 'number';
         ticketSearch.disabled = busy || !entryProject.value;
         selectedTicketPanel.hidden = !selectedTicket;
+        editLinkedTicket.hidden = choosingTicket;
         const title = document.querySelector('#entry-selected-ticket-title');
         const prefix = getTicketUrlPrefix(entryProject.value);
         const link = createExternalTicketLink(prefix, selectedTicket?.number);
@@ -1464,17 +1477,168 @@ function createTimesheets({ api, getTicketUrlPrefix, getBoardTicket, getProjects
         }
     });
 
+    function renderHistoryTicket(ticket) {
+        const reference = document.querySelector('#ticket-time-reference');
+        const link = createExternalTicketLink(getTicketUrlPrefix(ticket.projectId), ticket.externalTicketNumber);
+        reference.replaceChildren(link ?? ticket.externalTicketNumber ?? '');
+        reference.hidden = !ticket.externalTicketNumber;
+        document.querySelector('#ticket-time-title').textContent = ticket.title;
+        document.querySelector('#ticket-time-project').textContent =
+            getProjects().find(project => project.id === ticket.projectId)?.name ?? ticket.projectName ?? 'Unassigned';
+        const status = document.querySelector('#ticket-time-status');
+        status.textContent = statusLabels[ticket.status];
+        status.dataset.status = ticket.status;
+        const blocked = document.querySelector('#ticket-time-block');
+        blocked.hidden = !ticket.blocked;
+        blocked.textContent = ticket.blocked ? 'Blocked · ' + ticket.blockedNote : '';
+    }
+
+    function showHistoryEdit(open) {
+        historyTicketForm.hidden = !open;
+        editHistoryTicket.hidden = open;
+        historyBack.hidden = open || !returnFromHistory;
+        logFromHistory.hidden = open || editor.open || !getProjects().some(project => project.id === historyTicket?.projectId);
+        historyEntries.hidden = open;
+        historyFeedback.hidden = open;
+        historyEditFeedback.hidden = true;
+        message(historyEditFeedback, '');
+    }
+
+    function setHistoryBlocked(blocked) {
+        historyBlockedButton.setAttribute('aria-pressed', String(blocked));
+        historyBlockReason.hidden = !blocked;
+    }
+
+    function startHistoryEdit() {
+        historyEditBase = historyTicket;
+        historyTitleInput.value = historyTicket.title;
+        historyStatusPicker.value = historyTicket.status;
+        historyBlockInput.value = historyTicket.blockedNote ?? '';
+        setHistoryBlocked(historyTicket.blocked);
+        showHistoryEdit(true);
+        historyTitleInput.focus();
+        historyTitleInput.select();
+    }
+
+    function cancelHistoryEdit() {
+        showHistoryEdit(false);
+        editHistoryTicket.focus();
+    }
+
+    function historyEditMessage(text, error = false) {
+        historyEditFeedback.hidden = !text;
+        message(historyEditFeedback, text, error);
+    }
+
+    editHistoryTicket.addEventListener('click', startHistoryEdit);
+    document.querySelector('#cancel-history-ticket').addEventListener('click', cancelHistoryEdit);
+    historyBlockedButton.addEventListener('click', () => {
+        const blocked = historyBlockedButton.getAttribute('aria-pressed') !== 'true';
+        setHistoryBlocked(blocked);
+        if (blocked) historyBlockInput.focus();
+    });
+
+    editLinkedTicket.addEventListener('click', async () => {
+        const id = selectedTicket?.id;
+        if (!id || busy) return;
+        editLinkedTicket.disabled = true;
+        try {
+            const ticket = await api('/' + encodeURIComponent(id));
+            if (!editor.open || selectedTicket?.id !== id) return;
+            void showHistory(ticket, editLinkedTicket);
+            startHistoryEdit();
+        } catch (error) {
+            if (editor.open && selectedTicket?.id === id) message(entryFeedback, error.message, true);
+        } finally {
+            editLinkedTicket.disabled = busy;
+        }
+    });
+
+    historyTicketForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (historyTicketForm.hasAttribute('aria-busy')) return;
+        const original = historyEditBase;
+        const blocked = historyBlockedButton.getAttribute('aria-pressed') === 'true';
+        const values = {
+            title: historyTitleInput.value.trim(),
+            status: historyStatusPicker.value,
+            blocked,
+            blockedNote: blocked ? historyBlockInput.value.trim() : null
+        };
+        if (!values.title) {
+            historyEditMessage('Enter a ticket title.', true);
+            historyTitleInput.focus();
+            return;
+        }
+        if (blocked && values.status === 'DONE') {
+            historyEditMessage('Unblock the ticket before marking it Done.', true);
+            historyBlockedButton.focus();
+            return;
+        }
+        if (blocked && !values.blockedNote) {
+            historyEditMessage('Enter a blocking reason.', true);
+            historyBlockInput.focus();
+            return;
+        }
+        const changes = Object.fromEntries(Object.entries(values).filter(([field, value]) => value !== original[field]));
+        if (!Object.keys(changes).length) {
+            cancelHistoryEdit();
+            return;
+        }
+        const controls = [...historyTicketForm.querySelectorAll('button, textarea, project-picker')]
+            .filter(control => !control.closest('project-picker') || control === historyStatusPicker);
+        controls.push(closeHistory);
+        historyTicketForm.setAttribute('aria-busy', 'true');
+        controls.forEach(control => { control.disabled = true; });
+        historyEditMessage('Saving ticket…');
+        try {
+            const latest = await api('/' + encodeURIComponent(original.id));
+            if (!historyDialog.open || historyTicket?.id !== original.id) return;
+            if (Object.keys(changes).some(field => latest[field] !== original[field] && latest[field] !== changes[field])) {
+                historyTicket = latest;
+                renderHistoryTicket(latest);
+                throw new Error('This ticket changed while you were editing. Cancel and reopen the editor to review the latest values.');
+            }
+            const saved = await updateTicket(latest, changes);
+            if (!historyDialog.open || historyTicket?.id !== original.id) return;
+            historyTicket = saved;
+            entryTickets.set(saved.id, saved);
+            if (editor.open && selectedTicket?.id === saved.id) {
+                selectedTicket = { ...selectedTicket, number: saved.externalTicketNumber, label: ticketLabel(saved) };
+                updateLinkMode();
+            }
+            renderHistoryTicket(saved);
+            showHistoryEdit(false);
+            historyEditMessage('Ticket saved.');
+            editHistoryTicket.focus();
+            onChange();
+        } catch (error) {
+            if (historyDialog.open && historyTicket?.id === original.id) historyEditMessage(error.message, true);
+        } finally {
+            historyTicketForm.removeAttribute('aria-busy');
+            controls.forEach(control => { control.disabled = false; });
+        }
+    });
+
+    historyTicketForm.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+            event.preventDefault();
+            historyTicketForm.requestSubmit();
+        }
+    });
+    historyDialog.addEventListener('cancel', event => {
+        if (historyTicketForm.hidden) return;
+        event.preventDefault();
+        if (!historyTicketForm.hasAttribute('aria-busy')) cancelHistoryEdit();
+    });
+
     async function showHistory(ticket, trigger, onBack = null, focusEntryId = null) {
         historyTicket = ticket;
         historyTrigger = trigger;
         returnFromHistory = onBack;
-        historyBack.hidden = !onBack;
-        logFromHistory.hidden = !getProjects().some(project => project.id === ticket.projectId);
+        showHistoryEdit(false);
         const request = ++historyRequest;
-        const title = document.querySelector('#ticket-time-title');
-        const link = createExternalTicketLink(getTicketUrlPrefix(ticket.projectId), ticket.externalTicketNumber);
-        if (link) title.replaceChildren(link, ' · ' + ticket.title);
-        else title.textContent = [ticket.externalTicketNumber, ticket.title].filter(Boolean).join(' · ');
+        renderHistoryTicket(ticket);
         historyEntries.replaceChildren();
         message(historyFeedback, 'Loading time history…');
         if (!historyDialog.open) historyDialog.showModal();
@@ -1498,7 +1662,7 @@ function createTimesheets({ api, getTicketUrlPrefix, getBoardTicket, getProjects
         }
     }
 
-    document.querySelector('#close-ticket-time').addEventListener('click', () => historyDialog.close());
+    closeHistory.addEventListener('click', () => historyDialog.close());
     historyBack.addEventListener('click', () => {
         const back = returnFromHistory;
         historyTrigger = null;
@@ -1511,12 +1675,15 @@ function createTimesheets({ api, getTicketUrlPrefix, getBoardTicket, getProjects
     });
     historyDialog.addEventListener('close', () => {
         historyRequest++;
-        if (!editor.open && historyTicket) {
+        if (editor.open && historyTrigger === editLinkedTicket) {
+            editLinkedTicket.focus({ preventScroll: true });
+        } else if (!editor.open && historyTicket) {
             if (historyTrigger?.isConnected && !historyTrigger.closest('[hidden]')) historyTrigger.focus();
             else if (!view.hidden) newEntry.focus();
             else document.querySelector('#open-command-palette').focus();
         }
         historyTicket = null;
+        historyEditBase = null;
         historyTrigger = null;
         returnFromHistory = null;
     });
@@ -1538,6 +1705,7 @@ function createTimesheets({ api, getTicketUrlPrefix, getBoardTicket, getProjects
         entries = [];
         entriesReady = false;
         historyTicket = null;
+        historyEditBase = null;
         historyTrigger = null;
         returnFromHistory = null;
         storageKey = null;
