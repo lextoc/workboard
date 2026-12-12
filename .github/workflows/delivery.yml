@@ -3,7 +3,7 @@ name: Delivery
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'codex/*-release']
   workflow_dispatch:
 
 permissions:
