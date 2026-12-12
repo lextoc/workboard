@@ -1741,7 +1741,7 @@ test('configures project ticket links and opens numbered tickets from the board 
 test('shows Statistics charts with local-day totals, project filtering and prior-period comparisons', async t => {
     const { page, state } = await workspace(t, {
         now: '2026-03-30T12:00:00Z',
-        context: { viewport: { width: 1440, height: 900 }, timezoneId: 'Europe/Brussels' },
+        context: { viewport: { width: 1440, height: 900 }, timezoneId: 'Europe/Brussels', locale: 'en-GB' },
         state: { timeEntries: [
             { id: 'prior', projectId, activityTitle: 'Prior work', startTime: '2026-03-20T09:00:00Z', endTime: '2026-03-20T11:00:00Z' },
             { id: 'range-boundary', projectId, ticketId: assignedId, activityTitle: 'Across periods',
@@ -1791,7 +1791,7 @@ test('shows Statistics charts with local-day totals, project filtering and prior
     await page.setViewportSize({ width: 320, height: 780 });
     await expect(page.getByRole('heading', { name: 'Statistics', exact: true })).toBeVisible();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollHeight), 780);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight)).toBe(780);
     await capture(page, 'statistics-mobile');
     await page.locator('#statistics-content').evaluate(element => { element.scrollTop = element.scrollHeight; });
     await expect(page.getByRole('heading', { name: 'Board snapshot' })).toBeInViewport();
