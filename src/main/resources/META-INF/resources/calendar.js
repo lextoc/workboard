@@ -1,4 +1,4 @@
-function createTimeCalendar(viewport, { localDate, shiftDay, duration, entryTicketLink, onEdit, onCreate, onDrill, onMove, onInvalid }) {
+function createTimeCalendar(viewport, { localDate, shiftDay, duration, entryTicketLink, onEdit, onContext, onCreate, onDrill, onMove, onInvalid }) {
     const minuteMs = 60000;
     const dayMinutes = 1440;
     const snap = 15;
@@ -102,6 +102,7 @@ function createTimeCalendar(viewport, { localDate, shiftDay, duration, entryTick
             ? dateLabel(start, true) + ', ' + timeLabel.format(start) + ' – ' + dateLabel(end, true) + ', ' + timeLabel.format(end)
             : dateLabel(start) + ', ' + time;
         const edit = button('calendar-event-button', '', 'Edit calendar entry: ' + item.activityTitle + ', ' + eventTime);
+        bindItemContext(wrapper, edit, point => !busy && !drag?.active && onContext(item, edit, point));
         edit.title = item.activityTitle + ' · ' + eventTime;
         edit.append(element('span', 'calendar-event-title', item.activityTitle),
             element('span', 'calendar-event-time', timed ? time : timeLabel.format(start)));

@@ -6,7 +6,7 @@ function createIcon(name, className = '') {
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('focusable', 'false');
     const use = document.createElementNS(namespace, 'use');
-    use.setAttribute('href', 'icons.svg?v=7#' + name);
+    use.setAttribute('href', 'icons.svg?v=8#' + name);
     svg.append(use);
     return svg;
 }
