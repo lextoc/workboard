@@ -16,14 +16,17 @@ let origin;
 
 before(async () => {
     server = http.createServer(async (request, response) => {
-        const files = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css', '/picker.js': 'picker.js' };
+        const files = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css',
+            '/icons.js': 'icons.js', '/icons.svg': 'icons.svg', '/picker.js': 'picker.js', '/date-picker.js': 'date-picker.js', '/timesheets.js': 'timesheets.js', '/timesheet-export.js': 'timesheet-export.js', '/calendar.js': 'calendar.js',
+            '/calendar.css': 'calendar.css', '/statistics.css': 'statistics.css', '/statistics.js': 'statistics.js', '/ticket-links.js': 'ticket-links.js', '/command-palette.js': 'command-palette.js', '/favicon.svg': 'favicon.svg', '/auth-workspace.webp': 'auth-workspace.webp' };
         const file = files[new URL(request.url, 'http://localhost').pathname];
         if (!file) {
             response.writeHead(404).end();
             return;
         }
         response.setHeader('Content-Type', file.endsWith('.js') ? 'text/javascript'
-            : file.endsWith('.css') ? 'text/css' : 'text/html');
+            : file.endsWith('.css') ? 'text/css' : file.endsWith('.svg') ? 'image/svg+xml'
+                : file.endsWith('.webp') ? 'image/webp' : 'text/html');
         response.end(await fs.readFile(path.join(assets, file)));
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -40,6 +43,12 @@ async function workspace(t, options = {}) {
     const context = await browser.newContext(options.context);
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
+    if (options.now) await page.clock.setFixedTime(new Date(options.now));
+    if (options.platform) {
+        await page.addInitScript(platform => {
+            Object.defineProperty(navigator, 'platform', { get: () => platform });
+        }, options.platform);
+    }
     if (options.storageUnavailable) {
         await page.addInitScript(() => {
             Object.defineProperty(window, 'localStorage', {
@@ -72,7 +81,8 @@ async function workspace(t, options = {}) {
     });
     await page.route('**/api/**', async route => {
         const request = route.request();
-        const [, , resource, id] = new URL(request.url()).pathname.split('/');
+        const url = new URL(request.url());
+        const [, , resource, id, action] = url.pathname.split('/');
         const method = request.method();
         const data = request.postDataJSON();
         state.requests.push({ resource, id, method, headers: request.headers() });
@@ -136,8 +146,26 @@ async function workspace(t, options = {}) {
                 return route.fulfill({ status: 204 });
             }
         }
+        if (resource === 'time-entries' && method === 'GET') {
+            const start = Date.parse(url.searchParams.get('start'));
+            const end = Date.parse(url.searchParams.get('end'));
+            return reply((state.timeEntries ?? []).filter(entry => Date.parse(entry.startTime) < end && Date.parse(entry.endTime) > start));
+        }
         if (resource === 'tickets') {
-            if (method === 'GET') return reply(id ? ticketResponse(state.tickets.find(ticket => ticket.id === id))
+            const lookupTickets = [...state.tickets, ...(state.historicalTickets ?? [])];
+            if (method === 'GET' && id === 'time-totals') return reply([]);
+            if (method === 'GET' && id === 'lookup') {
+                const search = (url.searchParams.get('q') ?? '').toLowerCase();
+                return reply(lookupTickets.filter(ticket => ticket.projectId === url.searchParams.get('projectId')
+                    && [ticket.title, ticket.externalTicketNumber].some(value => value?.toLowerCase().includes(search))));
+            }
+            if (method === 'GET' && action === 'time-entries') {
+                const entries = (state.timeEntries ?? []).filter(entry => entry.ticketId === id);
+                const durationMilliseconds = entries.reduce((sum, entry) =>
+                    sum + Date.parse(entry.endTime) - Date.parse(entry.startTime), 0);
+                return reply({ ticketId: id, durationMilliseconds, entries });
+            }
+            if (method === 'GET') return reply(id ? ticketResponse(lookupTickets.find(ticket => ticket.id === id))
                 : state.tickets.map(ticketResponse));
             if (method === 'POST') {
                 const ticket = {
@@ -176,8 +204,42 @@ async function workspace(t, options = {}) {
 }
 
 async function choose(picker, value) {
+    const mobileBoardFilters = await picker.getAttribute('id') === 'project-filter' && !await picker.isVisible();
+    const filterButton = picker.page().locator('#board-filters-button');
+    if (mobileBoardFilters) await filterButton.click();
     await picker.locator('.picker-trigger').click();
     await picker.locator(`.picker-option[data-value="${value}"]`).click();
+    if (mobileBoardFilters) await filterButton.click();
+}
+
+async function openLaneCreation(page, status) {
+    await page.locator(`[data-status="${status}"] .lane-create`).click();
+    await expect(page.getByRole('dialog', { name: 'New ticket' })).toBeVisible();
+    await expect(page.locator('#new-ticket-status')).toHaveJSProperty('value', status);
+}
+
+async function expectLaneProject(page, status, project) {
+    await openLaneCreation(page, status);
+    await expect(page.locator('#new-ticket-project')).toHaveJSProperty('value', project);
+    await page.locator('#cancel-new-ticket').click();
+}
+
+async function chooseWorkspace(page, selector) {
+    const menu = page.getByRole('button', { name: 'Open navigation' });
+    if (await menu.isVisible() && await menu.getAttribute('aria-expanded') === 'false') await menu.click();
+    await page.locator(selector).click();
+}
+
+function projectRow(page, id) {
+    return page.locator('#project-directory [data-project-id="' + id + '"]');
+}
+
+async function chooseManagedProject(page, id) {
+    const target = id ? projectRow(page, id) : page.locator('#start-new-project');
+    if (!await target.isVisible() && await page.locator('#back-to-projects').isVisible()) {
+        await page.locator('#back-to-projects').click();
+    }
+    await target.click();
 }
 
 async function capture(page, name) {
@@ -194,13 +256,21 @@ test('filters assigned and unassigned tickets and updates visible counts', async
     await choose(page.locator('#project-filter'), projectId);
     await expect(page.locator('.ticket:visible')).toHaveCount(1);
     await expect(page.locator('[data-status="DOING"] .count')).toHaveText('0');
-    await expect(page.locator('[data-status="TODO"] .create-project')).toHaveJSProperty('value', projectId);
+    await expectLaneProject(page, 'TODO', projectId);
     await choose(page.locator('#project-filter'), 'unassigned');
     await expect(page.locator('.ticket:visible')).toHaveCount(1);
     await expect(page.locator(`[data-ticket-id="${unassignedId}"]`)).toBeVisible();
     await choose(page.locator('#project-filter'), otherProjectId);
     await expect(page.locator('.ticket:visible')).toHaveCount(0);
     await expect(page.locator('.empty:visible')).toHaveCount(3);
+    const empty = page.locator('#todo-column .empty');
+    const add = page.getByRole('button', { name: 'Add a ticket to To do' });
+    await expect(empty).toHaveCSS('background-color', 'rgb(233, 239, 255)');
+    await expect(add).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    const [emptyBox, addBox] = await Promise.all([empty.boundingBox(), add.boundingBox()]);
+    assert.equal(addBox.x, emptyBox.x);
+    assert.equal(addBox.width, emptyBox.width);
+    await capture(page, 'board-lane-controls');
 });
 
 test('combines search, project and blocked filters and resets the view', async t => {
@@ -209,7 +279,9 @@ test('combines search, project and blocked filters and resets the view', async t
     state.tickets[0].blockedNote = 'Waiting for design';
     await page.locator('#refresh').click();
     await expect(page.locator('#refresh')).toBeEnabled();
-    await expect(page.locator('#project-summary')).toHaveText('2 tickets');
+    await expect(page.locator('#board-filter-controls #clear-filters')).toBeHidden();
+    await expect(page.getByText('2 tickets', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Shortcuts', { exact: true })).toHaveCount(0);
     await page.keyboard.press('/');
     await expect(page.locator('#ticket-search')).toBeFocused();
     await page.locator('#ticket-search').fill('DESIGN');
@@ -226,7 +298,7 @@ test('combines search, project and blocked filters and resets the view', async t
     await expect(page.locator('#ticket-search')).toBeFocused();
     await expect(page.locator('#blocked-filter')).toHaveAttribute('aria-pressed', 'false');
     await expect(page.locator('#clear-filters')).toBeHidden();
-    await expect(page.locator('.create-project').first()).toHaveJSProperty('value', '');
+    await expectLaneProject(page, 'TODO', '');
     await page.locator('#ticket-search').fill('workboard');
     await expect(page.locator('.ticket:visible')).toHaveCount(1);
     await page.locator('#ticket-search').press('Escape');
@@ -244,8 +316,18 @@ test('combines search, project and blocked filters and resets the view', async t
 test('creates a ticket in the selected project and preserves assignment during title edits and moves', async t => {
     const { page, state } = await workspace(t);
     await choose(page.locator('#project-filter'), projectId);
-    await page.locator('#todo-title').fill('New project task');
-    await page.locator('[data-status="TODO"] .create-form button[type="submit"]').click();
+    const columnAdd = page.getByRole('button', { name: 'Add a ticket to In progress' });
+    await columnAdd.press('Enter');
+    await expect(page.locator('#new-ticket-status')).toHaveJSProperty('value', 'DOING');
+    await expect(page.locator('#new-ticket-title')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#new-ticket-dialog')).toBeHidden();
+    await expect(columnAdd).toBeFocused();
+    await openLaneCreation(page, 'TODO');
+    await expect(page.locator('#new-ticket-title')).toBeFocused();
+    await page.locator('#new-ticket-title').fill('New project task');
+    await page.getByRole('button', { name: 'Create ticket', exact: true }).click();
+    await expect(page.locator('#new-ticket-dialog')).toBeHidden();
     const card = page.locator('[data-ticket-id="00000000-0000-0000-0000-000000000013"]');
     await expect(card.locator('.project-badge')).toHaveText('Workboard');
     await card.locator('.ticket-title').click();
@@ -275,32 +357,70 @@ test('assigns and unassigns existing tickets and removes them from an incompatib
 
 test('creates and renames projects and keeps the saved project selected', async t => {
     const { page } = await workspace(t);
-    await page.locator('#manage-projects').click();
+    await chooseWorkspace(page, '#manage-projects');
+    await expect(page.locator('#project-form')).toBeHidden();
+    await chooseManagedProject(page, '');
     await page.locator('#project-name').fill('');
     await page.locator('#save-project').click();
     await expect(page.locator('#project-feedback')).toContainText('Project name cannot be blank.');
     await page.locator('#project-name').fill('New project');
     await page.locator('#save-project').click();
     await expect(page.locator('#project-feedback')).toContainText('Project created.');
-    await expect(page.locator('#managed-project')).toHaveJSProperty('value', '00000000-0000-0000-0000-000000000003');
+    await expect(projectRow(page, '00000000-0000-0000-0000-000000000003')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#project-name')).toHaveValue('New project');
     await expect(page.locator('#save-project')).toHaveText('Save name');
     await expect(page.locator('#project-filter .picker-option', { hasText: 'New project' })).toHaveCount(1);
-    await choose(page.locator('#managed-project'), projectId);
+    await chooseManagedProject(page, projectId);
     await page.locator('#project-name').fill('Renamed project');
     await page.locator('#save-project').click();
     await expect(page.locator('#project-feedback')).toHaveText('Project renamed.');
     await expect(page.locator(`[data-ticket-id="${assignedId}"] .project-badge`)).toHaveText('Renamed project');
     await expect(page.locator('#delete-project')).toBeDisabled();
-    await page.keyboard.press('Escape');
-    await expect(page.locator('#project-dialog')).not.toBeVisible();
+    await chooseWorkspace(page, '#show-board');
+    await expect(page.locator('#projects-view')).not.toBeVisible();
+});
+
+test('opens Projects as a page and restores it from the workspace history', async t => {
+    const { page } = await workspace(t, { context: { viewport: { width: 1440, height: 900 } } });
+    const projects = page.getByRole('button', { name: 'Projects', exact: true });
+    await expect(projects).toBeVisible();
+    await expect(page.locator('#workspace-rail #refresh')).toHaveCount(0);
+    await projects.click();
+    const projectsPage = page.getByRole('region', { name: 'Projects', exact: true });
+    await expect(page).toHaveURL(/#projects$/);
+    await expect(projectsPage.getByRole('heading', { name: 'Projects', exact: true })).toBeFocused();
+    await expect(projectsPage.getByRole('button', { name: 'Refresh projects' })).toBeVisible();
+    await chooseManagedProject(page, projectId);
+    await expect(projectsPage.getByText('1 ticket on the board')).toBeVisible();
+    const [pageTitle, sectionTitle, field, label, help] = await page.evaluate(() =>
+        ['#project-detail-heading', '#project-ticket-links h3', '#project-name', 'label[for=project-name]', '#project-ticket-url-hint']
+            .map(selector => {
+                const style = getComputedStyle(document.querySelector(selector));
+                return { size: parseFloat(style.fontSize), weight: Number(style.fontWeight) };
+            }));
+    assert.ok(pageTitle.size > sectionTitle.size && sectionTitle.size === field.size && field.size > label.size);
+    assert.ok(sectionTitle.weight > field.weight);
+    assert.ok(label.weight > help.weight);
+    await capture(page, 'workboard-projects-page');
+    await projectsPage.getByRole('button', { name: 'Open board' }).click();
+    await expect(page.getByRole('heading', { name: 'Board', exact: true })).toBeFocused();
+    await expect(page.locator('#project-filter')).toHaveJSProperty('value', projectId);
+    await page.goBack();
+    await expect(projectsPage).toBeVisible();
+    await expect(projectRow(page, projectId)).toHaveAttribute('aria-pressed', 'true');
+    await page.reload();
+    await expect(projectsPage.getByRole('heading', { name: 'Workboard', exact: true })).toBeVisible();
+    await projectsPage.getByRole('button', { name: 'View timesheets' }).click();
+    await page.getByRole('button', { name: /^Timesheets options/ }).click();
+    await expect(page.getByRole('button', { name: 'Refresh Timesheets' })).toBeVisible();
+    await expect(page.locator('#time-project-filter')).toHaveJSProperty('value', projectId);
 });
 
 test('shows project validation and missing-project errors and preserves input for retry', async t => {
     const { page, state } = await workspace(t);
-    await page.locator('#manage-projects').click();
+    await chooseWorkspace(page, '#manage-projects');
     for (const id of ['', otherProjectId]) {
-        await choose(page.locator('#managed-project'), id);
+        await chooseManagedProject(page, id);
         for (const name of ['   ', 'x'.repeat(201)]) {
             await page.locator('#project-name').fill(name);
             await page.locator('#save-project').click();
@@ -314,17 +434,18 @@ test('shows project validation and missing-project errors and preserves input fo
     await page.locator('#save-project').click();
     await expect(page.locator('#project-feedback')).toContainText('HTTP 404: Project not found.');
     await expect(page.locator('#project-name')).toHaveValue('Missing project');
-    await expect(page.locator('#close-projects')).toBeEnabled();
-    await page.locator('#close-projects').click();
-    await page.locator('#refresh').click();
+    await expect(page.locator('#show-board')).toBeEnabled();
+    await page.getByRole('button', { name: 'Refresh projects' }).click();
     await expect(page.locator('#refresh')).toBeEnabled();
-    await expect(page.locator('#managed-project .picker-option', { hasText: 'Another project', exact: true })).toHaveCount(0);
+    await expect(projectRow(page, otherProjectId)).toHaveCount(0);
 });
 
 test('keeps tickets usable when the project API is unavailable', async t => {
     const { page, state } = await workspace(t, { projectsUnavailable: true });
     await expect(page.locator('#project-notice')).toBeVisible();
-    await expect(page.locator('.create-project').first().locator('.picker-trigger')).toBeDisabled();
+    await openLaneCreation(page, 'TODO');
+    await expect(page.locator('#new-ticket-project .picker-trigger')).toBeDisabled();
+    await page.locator('#cancel-new-ticket').click();
     await choose(page.locator('#project-filter'), projectId);
     await expect(page.locator('.ticket:visible')).toHaveCount(1);
     const card = page.locator(`[data-ticket-id="${assignedId}"]`);
@@ -333,9 +454,9 @@ test('keeps tickets usable when the project API is unavailable', async t => {
     await card.locator('textarea').press('Control+Enter');
     await expect(card.locator('.ticket-title')).toHaveText('Still editable');
     assert.equal(state.writes[0].data.projectId, projectId);
-    await page.locator('#manage-projects').click();
+    await chooseWorkspace(page, '#manage-projects');
     await expect(page.locator('#save-project')).toBeDisabled();
-    await expect(page.locator('#close-projects')).toBeEnabled();
+    await expect(page.locator('#show-board')).toBeEnabled();
 });
 
 test('reports ignored assignments rather than claiming success', async t => {
@@ -345,11 +466,12 @@ test('reports ignored assignments rather than claiming success', async t => {
     await choose(card.locator('.ticket-project-select'), projectId);
     await expect(card.locator('.ticket-feedback')).toContainText('project assignment was not applied');
     await expect(card.locator('.project-badge')).toHaveText('Unassigned');
-    await choose(page.locator('[data-status="TODO"] .create-project'), projectId);
-    await page.locator('#todo-title').fill('Created without expected project');
-    await page.locator('[data-status="TODO"] .create-form button[type="submit"]').click();
-    await expect(page.locator('#todo-create-error')).toContainText('project assignment was not applied');
-    await expect(page.locator('#todo-title')).toHaveValue('');
+    await openLaneCreation(page, 'TODO');
+    await choose(page.locator('#new-ticket-project'), projectId);
+    await page.locator('#new-ticket-title').fill('Created without expected project');
+    await page.getByRole('button', { name: 'Create ticket', exact: true }).click();
+    await expect(page.locator('#new-ticket-feedback')).toContainText('project assignment was not applied');
+    await expect(page.locator('#new-ticket-title')).toHaveValue('');
 });
 
 test('shows assignment errors and restores controls for retry', async t => {
@@ -363,19 +485,99 @@ test('shows assignment errors and restores controls for retry', async t => {
     await expect(card.locator('.project-badge')).toHaveText('Workboard');
 });
 
+test('styles internal scrollbars while keeping the page scrollbar native', async t => {
+    const { page } = await workspace(t);
+    const getScrollbars = () => page.evaluate(() => {
+        const components = ['.workspace-rail', '.calendar-viewport', '.entry-form-body', '.picker-list', '.export-preview'];
+        const elements = [document.scrollingElement, document.body, ...components.map(selector => document.querySelector(selector))];
+        return elements.map(element => {
+            const style = getComputedStyle(element);
+            return [style.scrollbarWidth, style.scrollbarColor];
+        });
+    });
+
+    const [viewport, body, ...internal] = await getScrollbars();
+    assert.deepEqual(viewport, ['auto', 'auto']);
+    assert.deepEqual(body, ['auto', 'auto']);
+    for (const style of internal) assert.deepEqual(style, ['thin', 'rgb(113, 131, 157) rgb(234, 240, 248)']);
+
+    await page.emulateMedia({ forcedColors: 'active' });
+    for (const style of await getScrollbars()) assert.deepEqual(style, ['auto', 'auto']);
+});
+
+test('keeps the dark header and account menu across desktop and mobile navigation', async t => {
+    const { page } = await workspace(t, { context: { viewport: { width: 390, height: 844 } } });
+    const menu = page.getByRole('button', { name: 'Open navigation' });
+    const drawer = page.getByRole('dialog', { name: 'Workspace navigation' });
+    await expect(drawer).toBeHidden();
+    await menu.press('Enter');
+    await expect(drawer.getByRole('button', { name: 'Close navigation' })).toBeFocused();
+    await expect(drawer.getByRole('navigation', { name: 'Workspace' })).toBeVisible();
+    await expect(drawer.locator('.workspace-rail')).toHaveCSS('background-color', 'rgb(32, 57, 107)');
+    await capture(page, 'workboard-mobile-drawer');
+    await expect(drawer.getByRole('button', { name: 'Search Workboard', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('banner').getByRole('button', { name: 'Search Workboard' }).click();
+    await expect(drawer).toBeHidden();
+    await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await menu.click();
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await expect(menu).toBeFocused();
+    const header = page.getByRole('banner');
+    await expect(header).toHaveCSS('background-color', 'rgb(23, 36, 59)');
+    await expect(header.getByRole('link', { name: 'Workboard home' })).toBeVisible();
+    const account = header.getByRole('button', { name: 'Account menu' });
+    await account.click();
+    const logout = header.getByRole('button', { name: 'Log out' });
+    await expect(logout).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(logout).toBeHidden();
+    await expect(account).toBeFocused();
+    await menu.click();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(drawer).toBeHidden();
+    await expect(menu).toBeHidden();
+    await expect(account).toBeVisible();
+    const shortcuts = page.locator('#rail-projects-label');
+    await shortcuts.click();
+    await expect(page.locator('#project-shortcuts').getByRole('button', { name: 'Workboard' })).toBeHidden();
+    await shortcuts.click();
+    await expect(page.locator('#project-shortcuts').getByRole('button', { name: 'Workboard' })).toBeVisible();
+    await capture(page, 'workboard-dark-header');
+});
+
 test('stays light and within the mobile viewport regardless of system appearance', async t => {
     for (const colorScheme of ['light', 'dark']) {
         const { page } = await workspace(t, { context: { viewport: { width: 390, height: 844 }, colorScheme } });
         assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'light');
-        assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(255, 255, 255)');
-        await page.locator('#manage-projects').click();
-        await expect(page.locator('#project-dialog')).toBeVisible();
-        await capture(page, `mobile-dialog-${colorScheme}`);
+        assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(247, 248, 250)');
+        await chooseWorkspace(page, '#manage-projects');
+        await expect(page.locator('#projects-view')).toBeVisible();
+        await chooseManagedProject(page, projectId);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await capture(page, `workboard-projects-mobile-${colorScheme}`);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-        await page.keyboard.press('Escape');
+        await chooseWorkspace(page, '#show-board');
+        await expect(page.locator('#project-filter')).toBeHidden();
         await choose(page.locator('#project-filter'), projectId);
+        await expect(page.getByRole('button', { name: 'Filters, active' })).toBeVisible();
         await expect(page.locator('.ticket:visible')).toHaveCount(1);
+        const column = page.locator('.column:visible');
+        await expect(column).toHaveCSS('background-color', 'rgb(215, 225, 239)');
+        const [card, lane, heading] = await Promise.all([
+            page.locator('.ticket:visible').boundingBox(), column.boundingBox(),
+            page.getByRole('heading', { name: 'Board', exact: true }).boundingBox()
+        ]);
+        assert.ok(Math.abs(lane.x + 8 - heading.x) <= 1);
+        assert.equal(card.x - lane.x, 8);
         await capture(page, `mobile-board-${colorScheme}`);
+        await page.getByRole('button', { name: 'Filters, active' }).click();
+        await page.getByRole('button', { name: 'Reset filters' }).click();
+        await expect(page.locator('#board-filters')).toBeHidden();
+        await expect(page.locator('#project-filter')).toHaveJSProperty('value', 'all');
+        await expect(page.getByRole('searchbox', { name: 'Search tickets' })).toBeFocused();
     }
 });
 
@@ -395,7 +597,6 @@ test('handles crowded boards, long names and ticket menus on tablet and small mo
         await page.locator('#refresh').click();
     await expect(page.locator('#refresh')).toBeEnabled();
         await expect(page.locator('.ticket')).toHaveCount(9);
-        await expect(page.locator('#project-summary')).toHaveText('9 tickets');
         const card = page.locator('.ticket').first();
         await card.locator('.ticket-menu-trigger').focus();
         await page.keyboard.press('ArrowDown');
@@ -414,7 +615,7 @@ test('custom project pickers support keyboard selection, typeahead and dismissal
     const { page } = await workspace(t);
     const picker = page.locator('#project-filter');
     const trigger = picker.locator('.picker-trigger');
-    await expect(page.locator('select')).toHaveCount(0);
+    await expect(page.locator('select:visible')).toHaveCount(0);
     await trigger.focus();
     await trigger.press('End');
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
@@ -434,21 +635,19 @@ test('custom project pickers support keyboard selection, typeahead and dismissal
     await trigger.click();
     await page.locator('#ticket-search').click();
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-    await page.locator('#manage-projects').click();
-    const managed = page.locator('#managed-project .picker-trigger');
-    await managed.click();
-    await managed.press('Escape');
-    await expect(page.locator('#project-dialog')).toBeVisible();
-    await expect(managed).toHaveAttribute('aria-expanded', 'false');
+    await page.getByRole('button', { name: 'New ticket', exact: true }).click();
+    const pickerInDialog = page.locator('#new-ticket-project .picker-trigger');
+    await pickerInDialog.click();
+    await pickerInDialog.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'New ticket' })).toBeVisible();
+    await expect(pickerInDialog).toHaveAttribute('aria-expanded', 'false');
     await page.keyboard.press('Escape');
-    await expect(page.locator('#project-dialog')).not.toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'New ticket' })).not.toBeVisible();
 });
 
 test('moves tickets with visible arrows and uses a custom deletion confirmation', async t => {
     const { page, state } = await workspace(t);
     const card = page.locator(`[data-ticket-id="${assignedId}"]`);
-    assert.equal(await card.evaluate(node => node.draggable), false);
-    await expect(page.locator('.drag-handle')).toHaveCount(0);
     await expect(card.locator('.move-action')).toHaveCount(1);
     await card.getByRole('button', { name: /Start ticket/ }).click();
     await expect(page.locator('[data-status="DOING"] .ticket')).toHaveCount(2);
@@ -472,6 +671,54 @@ test('moves tickets with visible arrows and uses a custom deletion confirmation'
     assert.equal(state.writes.filter(write => write.method === 'DELETE').length, 1);
 });
 
+test('drags tickets across columns, clears cancelled drops, and leaves rejected moves in place', async t => {
+    const { page, state } = await workspace(t, { context: { viewport: { width: 1440, height: 900 } } });
+    const card = page.locator(`[data-ticket-id="${assignedId}"]`);
+    const handle = card.getByTitle('Drag to move ticket', { exact: true });
+    const todo = page.locator('#todo-column');
+    const doing = page.locator('#doing-column');
+    const done = page.locator('#done-column');
+    await expect(handle).toBeVisible();
+    await handle.click();
+    await expect(card.locator('.inline-editor')).toHaveCount(0);
+
+    await handle.dragTo(todo.locator('h2'));
+    await expect(page.locator('.is-dragging, .is-drop-target')).toHaveCount(0);
+    assert.equal(state.writes.length, 0);
+
+    const grip = await handle.boundingBox();
+    const target = await done.locator('h2').boundingBox();
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 });
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2 + 1);
+    await expect(done).toHaveClass(/is-drop-target/);
+    await expect(card).toHaveClass(/is-dragging/);
+    await capture(page, 'workboard-ticket-drag');
+    await page.mouse.up();
+
+    await expect(done.locator(`[data-ticket-id="${assignedId}"]`)).toBeVisible();
+    await expect(page.locator('.is-dragging, .is-drop-target')).toHaveCount(0);
+    assert.equal(state.writes.length, 1);
+    assert.equal(state.writes[0].data.status, 'DONE');
+    assert.equal(state.writes[0].data.projectId, projectId);
+
+    await page.route('**/api/tickets/' + assignedId, route => route.request().method() === 'PUT'
+        ? route.fulfill({ status: 409, json: { message: 'Ticket could not be moved.' } })
+        : route.fallback());
+    await handle.dragTo(doing.locator('h2'));
+    await expect(card.getByRole('status')).toContainText('Ticket could not be moved.');
+    await expect(done.locator(`[data-ticket-id="${assignedId}"]`)).toBeVisible();
+    await expect(page.locator('.is-dragging, .is-drop-target')).toHaveCount(0);
+    await expect(card.locator('.move-action')).toBeEnabled();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('[data-lane="DONE"]').click();
+    await expect(card).toBeVisible();
+    await expect(handle).toBeHidden();
+    await expect(card.locator('.move-action')).toBeVisible();
+});
+
 test('search supports multiple words, literal punctuation, highlights and keyboard navigation', async t => {
     const { page, state } = await workspace(t);
     state.tickets[0].title = 'Review [draft] API <img src=x>';
@@ -479,7 +726,7 @@ test('search supports multiple words, literal punctuation, highlights and keyboa
     await expect(page.locator('#refresh')).toBeEnabled();
     const search = page.locator('#ticket-search');
     const card = page.locator(`[data-ticket-id="${assignedId}"]`);
-    await page.keyboard.press('Control+k');
+    await page.keyboard.press('/');
     await expect(search).toBeFocused();
     await search.fill('  API   workboard  ');
     await expect(page.locator('.ticket:visible')).toHaveCount(1);
@@ -490,7 +737,7 @@ test('search supports multiple words, literal punctuation, highlights and keyboa
     await search.press('Enter');
     await expect(card.locator('.ticket-title')).toBeFocused();
     await expect(card.locator('textarea')).toHaveCount(0);
-    await page.keyboard.press('Meta+k');
+    await page.keyboard.press('/');
     await expect(search).toBeFocused();
     await search.fill('[draft]');
     await expect(card.locator('.ticket-title mark')).toHaveText('[draft]');
@@ -522,12 +769,12 @@ test('search supports multiple words, literal punctuation, highlights and keyboa
 test('deletes empty projects with confirmation, handles failures, and protects assigned projects', async t => {
     const { page, state } = await workspace(t);
     await choose(page.locator('#project-filter'), otherProjectId);
-    await page.locator('#manage-projects').click();
+    await chooseWorkspace(page, '#manage-projects');
     await expect(page.locator('#delete-project')).toBeHidden();
-    await choose(page.locator('#managed-project'), projectId);
+    await chooseManagedProject(page, projectId);
     await expect(page.locator('#delete-project')).toBeDisabled();
     await expect(page.locator('#project-delete-note')).toBeVisible();
-    await choose(page.locator('#managed-project'), otherProjectId);
+    await chooseManagedProject(page, otherProjectId);
     await expect(page.locator('#delete-project')).toBeEnabled();
     await page.locator('#delete-project').click();
     await expect(page.locator('#delete-title')).toHaveText('Delete project?');
@@ -539,14 +786,14 @@ test('deletes empty projects with confirmation, handles failures, and protects a
     await page.locator('#delete-project').click();
     await page.locator('#confirm-delete').click();
     await expect(page.locator('#project-feedback')).toHaveText('HTTP 409: Project has assigned tickets.');
-    await expect(page.locator('#managed-project')).toHaveJSProperty('value', otherProjectId);
+    await expect(projectRow(page, otherProjectId)).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#project-name')).toHaveValue('Another project');
     await expect(page.locator('#delete-project')).toBeEnabled();
     state.projectDeleteFailure = 500;
     await page.locator('#delete-project').click();
     await page.locator('#confirm-delete').click();
     await expect(page.locator('#project-feedback')).toContainText('HTTP 500:');
-    await expect(page.locator('#managed-project')).toHaveJSProperty('value', otherProjectId);
+    await expect(projectRow(page, otherProjectId)).toHaveAttribute('aria-pressed', 'true');
     state.projects = state.projects.filter(project => project.id !== otherProjectId);
     await page.locator('#delete-project').click();
     await page.locator('#confirm-delete').click();
@@ -556,7 +803,7 @@ test('deletes empty projects with confirmation, handles failures, and protects a
     await page.locator('#delete-project').click();
     await page.locator('#confirm-delete').click();
     await expect(page.locator('#project-feedback')).toHaveText('Project deleted.');
-    await expect(page.locator('#managed-project')).toHaveJSProperty('value', '');
+    await expect(page.locator('#project-directory [aria-pressed=true]')).toHaveCount(0);
     await expect(page.locator('#delete-project')).toBeHidden();
     await expect(page.locator('#project-filter')).toHaveJSProperty('value', 'all');
     await expect(page.locator('#project-filter .picker-option[data-value="' + otherProjectId + '"]')).toHaveCount(0);
@@ -566,27 +813,31 @@ test('deletes empty projects with confirmation, handles failures, and protects a
 test('remembers dropdown selections independently across reloads and resets them deliberately', async t => {
     const { page } = await workspace(t);
     await choose(page.locator('#project-filter'), projectId);
-    await choose(page.locator('[data-status="TODO"] .create-project'), otherProjectId);
-    await choose(page.locator('[data-status="DOING"] .create-project'), '');
-    await page.locator('#manage-projects').click();
-    await choose(page.locator('#managed-project'), otherProjectId);
-    await page.locator('#close-projects').click();
+    await openLaneCreation(page, 'TODO');
+    await choose(page.locator('#new-ticket-project'), otherProjectId);
+    await page.locator('#cancel-new-ticket').click();
+    await openLaneCreation(page, 'DOING');
+    await choose(page.locator('#new-ticket-project'), '');
+    await page.locator('#cancel-new-ticket').click();
+    await chooseWorkspace(page, '#manage-projects');
+    await chooseManagedProject(page, otherProjectId);
+    await chooseWorkspace(page, '#show-board');
     await page.reload();
     await expect(page.locator('#refresh')).toBeEnabled();
     await expect(page.locator('#project-filter')).toHaveJSProperty('value', projectId);
-    await expect(page.locator('[data-status="TODO"] .create-project')).toHaveJSProperty('value', otherProjectId);
-    await expect(page.locator('[data-status="DOING"] .create-project')).toHaveJSProperty('value', '');
-    await expect(page.locator('[data-status="DONE"] .create-project')).toHaveJSProperty('value', projectId);
-    await page.locator('#manage-projects').click();
-    await expect(page.locator('#managed-project')).toHaveJSProperty('value', otherProjectId);
+    await expectLaneProject(page, 'TODO', otherProjectId);
+    await expectLaneProject(page, 'DOING', '');
+    await expectLaneProject(page, 'DONE', projectId);
+    await chooseWorkspace(page, '#manage-projects');
+    await expect(projectRow(page, otherProjectId)).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#project-name')).toHaveValue('Another project');
-    await page.locator('#close-projects').click();
+    await chooseWorkspace(page, '#show-board');
     await page.locator('#clear-filters').click();
     await page.reload();
     await expect(page.locator('#refresh')).toBeEnabled();
     await expect(page.locator('#project-filter')).toHaveJSProperty('value', 'all');
     for (const status of ['TODO', 'DOING', 'DONE']) {
-        await expect(page.locator(`[data-status="${status}"] .create-project`)).toHaveJSProperty('value', '');
+        await expectLaneProject(page, status, '');
     }
 });
 
@@ -603,9 +854,9 @@ test('drops deleted project preferences and keeps ticket assignments authoritati
     await page.reload();
     await expect(page.locator('#refresh')).toBeEnabled();
     await expect(page.locator('#project-filter')).toHaveJSProperty('value', 'all');
-    await expect(page.locator('#managed-project')).toHaveJSProperty('value', '');
-    await expect(page.locator('[data-status="TODO"] .create-project')).toHaveJSProperty('value', '');
-    await expect(page.locator('[data-status="DOING"] .create-project')).toHaveJSProperty('value', projectId);
+    await expect(page.locator('#project-directory [aria-pressed=true]')).toHaveCount(0);
+    await expectLaneProject(page, 'TODO', '');
+    await expectLaneProject(page, 'DOING', projectId);
     await expect(page.locator(`[data-ticket-id="${assignedId}"] .ticket-project-select`)).toHaveJSProperty('value', projectId);
     const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('workboard.dropdowns.v1.user-1')));
     assert.equal(stored.filter, 'all');
@@ -616,7 +867,9 @@ test('drops deleted project preferences and keeps ticket assignments authoritati
 test('preserves dropdown preferences through a temporary project catalog failure', async t => {
     const { page, state } = await workspace(t);
     await choose(page.locator('#project-filter'), otherProjectId);
-    await choose(page.locator('[data-status="DOING"] .create-project'), projectId);
+    await openLaneCreation(page, 'DOING');
+    await choose(page.locator('#new-ticket-project'), projectId);
+    await page.locator('#cancel-new-ticket').click();
     const before = await page.evaluate(() => localStorage.getItem('workboard.dropdowns.v1.user-1'));
     state.projectsUnavailable = true;
     await page.reload();
@@ -626,7 +879,7 @@ test('preserves dropdown preferences through a temporary project catalog failure
     await page.locator('#refresh').click();
     await expect(page.locator('#refresh')).toBeEnabled();
     await expect(page.locator('#project-filter')).toHaveJSProperty('value', otherProjectId);
-    await expect(page.locator('[data-status="DOING"] .create-project')).toHaveJSProperty('value', projectId);
+    await expectLaneProject(page, 'DOING', projectId);
 });
 
 test('recovers from malformed dropdown preferences and works when storage is blocked', async t => {
@@ -641,22 +894,32 @@ test('recovers from malformed dropdown preferences and works when storage is blo
     const unavailable = await workspace(t, { storageUnavailable: true });
     await choose(unavailable.page.locator('#project-filter'), projectId);
     await expect(unavailable.page.locator('.ticket:visible')).toHaveCount(1);
-    await choose(unavailable.page.locator('[data-status="TODO"] .create-project'), otherProjectId);
-    await expect(unavailable.page.locator('[data-status="TODO"] .create-project')).toHaveJSProperty('value', otherProjectId);
+    await openLaneCreation(unavailable.page, 'TODO');
+    await choose(unavailable.page.locator('#new-ticket-project'), otherProjectId);
+    await expect(unavailable.page.locator('#new-ticket-project')).toHaveJSProperty('value', otherProjectId);
 });
 
 
 test('checks the session before loading private resources and logs in with CSRF headers', async t => {
     const { page, state } = await workspace(t, { state: { authenticated: false } });
     await expect(page.locator('#workspace')).toBeHidden();
-    await expect(page.locator('.header-actions')).toBeHidden();
+    await expect(page.locator('#workspace-rail')).toBeHidden();
     assert.deepEqual(state.requests.map(request => request.resource), ['auth']);
+    const main = page.getByRole('main');
+    await expect(main).toHaveCSS('background-image', /linear-gradient.*auth-workspace\.webp/);
+    await page.evaluate(async () => {
+        const image = new Image();
+        image.src = 'auth-workspace.webp';
+        await image.decode();
+    });
+    await capture(page, 'auth-desktop-login');
     await page.locator('#auth-email').fill('alex@example.com');
     await page.locator('#auth-password').fill('my example password');
     await page.locator('#auth-submit').click();
     await expect(page.locator('#workspace')).toBeVisible();
     await expect(page.locator('#feedback')).toHaveText('Tickets refreshed.');
     await expect(page.locator('#account-email')).toHaveText('alex@example.com');
+    await expect(main).toHaveCSS('background-image', /^radial-gradient/);
     assert.equal(state.authWrites[0].id, 'login');
     assert.equal(state.authWrites[0].headers.origin, origin);
     assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => /token|session|password/i.test(key))), false);
@@ -711,14 +974,15 @@ test('does not repeat registration when the subsequent login fails', async t => 
 
 test('clears private data and closes dialogs when a board request returns 401', async t => {
     const { page, state } = await workspace(t);
-    await page.locator('#manage-projects').click();
-    await expect(page.locator('#project-dialog')).toBeVisible();
+    await chooseWorkspace(page, '#manage-projects');
+    await expect(page.locator('#projects-view')).toBeVisible();
+    await chooseManagedProject(page, '');
     state.authenticated = false;
     await page.locator('#project-name').fill('Expired session');
     await page.locator('#save-project').click();
     await expect(page.locator('#auth-feedback')).toHaveText('Your session has expired. Log in again to continue.');
     await expect(page.locator('#workspace')).toBeHidden();
-    await expect(page.locator('#project-dialog')).not.toBeVisible();
+    await expect(page.locator('#projects-view')).not.toBeVisible();
     await expect(page.locator('.ticket')).toHaveCount(0);
     await expect(page.locator('#account-email')).toHaveText('');
     await expect(page.locator('#auth-email')).toBeFocused();
@@ -726,8 +990,19 @@ test('clears private data and closes dialogs when a board request returns 401', 
 
 test('logs out and preserves the board when logout fails', async t => {
     const { page, state } = await workspace(t, { state: { logoutFailure: true } });
-    await page.locator('#logout').click();
-    await expect(page.locator('#feedback')).toContainText('Could not log out.');
+    await expect(page.getByRole('button', { name: 'Log out' })).toBeHidden();
+    const account = page.getByRole('button', { name: 'Account menu' });
+    await account.press('Enter');
+    const logout = page.getByRole('button', { name: 'Log out' });
+    await expect(logout).toBeFocused();
+    await expect(page.locator('#account-email')).toHaveText('alex@example.com');
+    await capture(page, 'workboard-account-menu');
+    await page.keyboard.press('Escape');
+    await expect(logout).toBeHidden();
+    await expect(account).toBeFocused();
+    await account.click();
+    await logout.click();
+    await expect(page.locator('#account-feedback')).toContainText('Could not log out.');
     await expect(page.locator('#workspace')).toBeVisible();
     await expect(page.locator('#logout')).toBeEnabled();
     state.logoutFailure = false;
@@ -769,9 +1044,1055 @@ test('authentication forms fit a narrow screen and ignore board keyboard shortcu
     });
     await page.locator('#auth-email').focus();
     await page.keyboard.press('Control+k');
+    await page.keyboard.press('Meta+k');
     await expect(page.locator('#auth-email')).toBeFocused();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    await page.getByRole('button', { name: 'Show password' }).click();
+    await expect(page.locator('#auth-password')).toHaveAttribute('type', 'text');
+    await page.getByRole('button', { name: 'Hide password' }).click();
+    await expect(page.locator('#auth-password')).toHaveAttribute('type', 'password');
     await capture(page, 'auth-mobile-login');
     await page.locator('#auth-switch').click();
+    await expect(page.getByRole('main')).toHaveCSS('background-image', /linear-gradient.*auth-workspace\.webp/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     await capture(page, 'auth-mobile-register');
+});
+
+test('creates a ticket from the board toolbar with the active project and chosen status', async t => {
+    const { page, state } = await workspace(t, { context: { viewport: { width: 1280, height: 900 } } });
+    const shortcut = page.getByRole('group', { name: 'Projects', exact: true })
+        .getByRole('button', { name: 'Workboard', exact: true });
+    await shortcut.click();
+    await expect(shortcut).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#project-filter')).toHaveJSProperty('value', projectId);
+
+    await page.getByRole('button', { name: 'New ticket', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'New ticket', exact: true });
+    const title = dialog.getByLabel('Ticket title');
+    await expect(title).toBeFocused();
+    await expect(dialog.locator('#new-ticket-project')).toHaveJSProperty('value', projectId);
+    await title.fill('Follow up on the release');
+    await choose(dialog.locator('#new-ticket-status'), 'DOING');
+    await capture(page, 'quick-ticket-composer');
+    await dialog.getByRole('button', { name: 'Create ticket' }).click();
+    await expect(dialog).toBeHidden();
+    const card = page.locator('[data-status="DOING"] .ticket').filter({ hasText: 'Follow up on the release' });
+    await expect(card).toBeVisible();
+    await expect(card.locator('.ticket-title')).toBeFocused();
+    assert.deepEqual(state.writes.find(write => write.resource === 'tickets' && write.method === 'POST').data,
+        { title: 'Follow up on the release', status: 'DOING', projectId });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('group', { name: 'Board status' }).getByRole('button', { name: /^Done,/ }).click();
+    await page.getByRole('button', { name: 'New ticket in Done' }).click();
+    await expect(dialog.locator('#new-ticket-status')).toHaveJSProperty('value', 'DONE');
+    await expect(dialog.locator('#new-ticket-project')).toHaveJSProperty('value', projectId);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+});
+
+test('switches mobile lanes, reveals matching tickets, and follows a moved ticket', async t => {
+    const example = [
+        ['Review invoice export', 'TODO'],
+        ['Check project permissions', 'TODO'],
+        ['Triage missing time entries', 'TODO'],
+        ['Invoice review', 'DOING'],
+        ['Resolve import warnings', 'DOING'],
+        ['Month-end reconciliation', 'DONE'],
+        ['Fix duplicate activity names', 'DONE']
+    ];
+    const { page, state } = await workspace(t, {
+        context: { viewport: { width: 390, height: 844 } },
+        state: {
+            projects: [{ id: projectId, name: 'Operations' }, { id: otherProjectId, name: 'Platform' }],
+            tickets: example.map(([title, status], index) => ({
+                id: '00000000-0000-0000-0000-' + String(index + 11).padStart(12, '0'),
+                title, status, projectId: index % 2 ? otherProjectId : projectId,
+                blocked: index === 4, blockedNote: index === 4 ? 'Waiting for the sample file' : null, completedAt: null
+            }))
+        }
+    });
+    const switcher = page.getByRole('group', { name: 'Board status' });
+    await expect(switcher.getByRole('button', { name: 'To do, 3 tickets' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.column:visible')).toHaveCount(1);
+    const doing = switcher.getByRole('button', { name: 'In progress, 2 tickets' });
+    await doing.click();
+    await expect(page.getByRole('button', { name: 'New ticket in In progress' })).toBeVisible();
+    await expect(doing).toHaveCSS('background-color', 'rgb(231, 238, 255)');
+    await expect.poll(() => page.evaluate(() => {
+        const icons = document.querySelectorAll('#open-workspace-drawer .ui-icon, #new-mobile-ticket .ui-icon, #doing-column .move-action .ui-icon');
+        return icons.length > 2 && [...icons].every(icon =>
+            icon.getAttribute('aria-hidden') === 'true' && icon.querySelector('use').getBBox().width > 0);
+    })).toBe(true);
+    await capture(page, 'workboard-mobile-status');
+
+    await switcher.getByRole('button', { name: 'In progress, 2 tickets' }).press('ArrowRight');
+    await expect(switcher.getByRole('button', { name: 'Done, 2 tickets' })).toBeFocused();
+    await expect(switcher.getByRole('button', { name: 'Done, 2 tickets' })).toHaveAttribute('aria-pressed', 'true');
+    await page.reload();
+    await expect(switcher.getByRole('button', { name: 'Done, 2 tickets' })).toHaveAttribute('aria-pressed', 'true');
+
+    const search = page.getByRole('searchbox', { name: 'Search tickets' });
+    await search.fill('invoice');
+    await expect(switcher.getByRole('button', { name: 'To do, 1 ticket' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(switcher.getByRole('button', { name: 'In progress, 1 ticket' })).toBeVisible();
+    await search.press('Enter');
+    const ticket = page.locator('.ticket', { hasText: 'Review invoice export' });
+    await expect(ticket.locator('.ticket-title')).toBeFocused();
+    await page.getByRole('button', { name: 'Clear search' }).click();
+    await expect(switcher.getByRole('button', { name: 'Done, 2 tickets' })).toHaveAttribute('aria-pressed', 'true');
+    await switcher.getByRole('button', { name: 'To do, 3 tickets' }).click();
+
+    await ticket.getByRole('button', { name: /^Start ticket/ }).click();
+    await expect(switcher.getByRole('button', { name: 'In progress, 3 tickets' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(ticket.locator('.ticket-menu-trigger')).toBeFocused();
+    assert.equal(state.writes.at(-1).data.status, 'DOING');
+
+    for (let index = 0; index < 8; index++) {
+        state.tickets.push({
+            id: '00000000-0000-0000-0000-' + String(index + 40).padStart(12, '0'),
+            title: 'Check imported batch ' + (index + 1), status: 'DOING', projectId
+        });
+    }
+    await page.locator('#refresh').click();
+    await expect(switcher.getByRole('button', { name: 'In progress, 11 tickets' })).toBeVisible();
+    const activeLane = page.getByRole('region', { name: 'In progress tickets' });
+    await activeLane.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    assert.ok(await activeLane.evaluate(node => node.scrollTop > 0));
+    assert.equal(await page.evaluate(() => window.scrollY), 0);
+    const navigation = await page.locator('#board-status-nav').boundingBox();
+    const contextBar = await page.locator('.board-context').boundingBox();
+    assert.ok(Math.abs(navigation.y - contextBar.y - contextBar.height) <= 1);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const todoLane = page.getByRole('region', { name: 'To do tickets' });
+    await activeLane.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    assert.ok(await activeLane.evaluate(node => node.scrollTop > 0));
+    assert.equal(await todoLane.evaluate(node => node.scrollTop), 0);
+    assert.equal(await page.evaluate(() => window.scrollY), 0);
+    const lastTicket = activeLane.locator('.ticket-menu-trigger').last();
+    await lastTicket.click();
+    const lastMenu = activeLane.locator('.ticket-menu-items:popover-open');
+    await expect(lastMenu.getByRole('button', { name: 'Log time', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(lastMenu).toHaveCount(0);
+
+    state.tickets = state.tickets.slice(0, example.length);
+    await page.locator('#refresh').click();
+    await expect(page.locator('.ticket')).toHaveCount(example.length);
+    await expect(page.locator('.column:visible')).toHaveCount(3);
+    await expect(page.locator('#board')).toHaveCSS('column-gap', 'normal');
+    for (const column of await page.locator('.column:visible').all()) {
+        await expect(column).toHaveCSS('padding', '8px');
+        await expect(column.locator('.cards')).toHaveCSS('gap', '8px');
+        await expect(column.getByRole('heading', { level: 2 })).toHaveCSS('padding', '8px');
+        await expect(column).toHaveCSS('background-color', 'rgb(215, 225, 239)');
+        await expect(column).toHaveCSS('background-image', 'none');
+        await expect(column).toHaveCSS('border-top-width', '0px');
+        await expect(column.getByRole('heading', { level: 2 })).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+        const heading = column.getByRole('heading', { level: 2 });
+        await expect(heading.locator('svg')).toHaveCount(0);
+        await expect(heading.locator('.lane-indicator')).toBeVisible();
+    }
+    await expect(switcher).toBeHidden();
+    await capture(page, 'workboard-desktop-board');
+});
+
+test('uses brief workspace motion and respects reduced motion', async t => {
+    const { page } = await workspace(t, {
+        context: { viewport: { width: 1280, height: 900 }, reducedMotion: 'no-preference' }
+    });
+    const board = page.locator('#board');
+    const ticket = board.locator('.ticket').first();
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    const search = page.getByRole('button', { name: 'Search Workboard', exact: true });
+    const paletteField = palette.locator('.palette-search-field');
+
+    await expect(board).toHaveCSS('animation-name', 'workspace-reveal');
+    await ticket.hover();
+    await expect(ticket).toHaveCSS('translate', '0px -1px');
+    await search.hover();
+    assert.equal(await search.evaluate(node => getComputedStyle(node, '::after').animationName), 'palette-border-sweep');
+    await search.click();
+    await expect(palette).toBeVisible();
+    await expect(palette).toHaveCSS('animation-name', 'workspace-reveal');
+    await paletteField.hover();
+    assert.equal(await paletteField.evaluate(node => getComputedStyle(node, '::after').animationName), 'palette-border-sweep');
+    await page.keyboard.press('Escape');
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(board).toHaveCSS('animation-name', 'none');
+    await ticket.hover();
+    await expect(ticket).toHaveCSS('translate', 'none');
+    await search.hover();
+    await expect(search).toHaveCSS('border-top-color', 'rgb(255, 165, 92)');
+    assert.equal(await search.evaluate(node => getComputedStyle(node, '::after').animationName), 'none');
+    await capture(page, 'navbar-search-hover');
+    await search.click();
+    await expect(palette).toBeVisible();
+    await expect(palette).toHaveCSS('animation-name', 'none');
+    await paletteField.hover();
+    await expect(paletteField).toHaveCSS('border-top-color', 'rgb(164, 76, 31)');
+    assert.equal(await paletteField.evaluate(node => getComputedStyle(node, '::after').animationName), 'none');
+    await capture(page, 'palette-input-hover');
+});
+
+test('uses the full desktop workspace and opens older tickets through the command palette', async t => {
+    const historicalId = '00000000-0000-0000-0000-000000000033';
+    const { page } = await workspace(t, {
+        context: { viewport: { width: 1920, height: 1080 } },
+        platform: 'MacIntel',
+        state: { historicalTickets: [{ id: historicalId, title: 'Archived migration', status: 'DONE',
+            externalTicketNumber: 'ARCH-123', projectId }] }
+    });
+    const main = await page.locator('main').boundingBox();
+    const board = await page.locator('#board').boundingBox();
+    assert.ok(main.width >= 1900);
+    assert.ok(board.x + board.width >= 1875);
+    await expect(page.locator('[data-ticket-id="' + historicalId + '"]')).toHaveCount(0);
+
+    await expect(page.getByRole('button', { name: 'Search Workboard', exact: true })).toHaveAttribute('aria-keyshortcuts', 'Meta+K');
+    await page.keyboard.press('Meta+k');
+    const finder = page.getByRole('dialog', { name: 'Command palette' });
+    await expect(finder.getByLabel('Search Workboard')).toBeFocused();
+    await finder.getByLabel('Search Workboard').fill('arch-123');
+    const result = finder.getByRole('button', { name: 'Archived migration, ARCH-123, Done, Time history' });
+    await expect(result).toBeVisible();
+    await capture(page, 'command-palette-ticket');
+    const logTime = finder.getByRole('button', { name: 'Log time for ARCH-123' });
+    await expect(logTime.locator('use[href$="#log-time"]')).toHaveCount(1);
+    await expect(logTime).toHaveAttribute('title', 'Log time for ARCH-123');
+    await logTime.click();
+    await expect(page.getByRole('dialog', { name: 'New time entry' })).toBeVisible();
+    await page.keyboard.press('Meta+k');
+    await expect(page.getByRole('textbox', { name: 'Activity title' })).toBeFocused();
+    await expect(page.locator('#entry-selected-ticket-title')).toHaveText('ARCH-123 · Archived migration · Done');
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(logTime).toBeFocused();
+    await result.click();
+    const history = page.getByRole('dialog', { name: 'Time history' });
+    await expect(history.getByText('ARCH-123 · Archived migration')).toBeVisible();
+    await history.getByRole('button', { name: 'Back to results' }).click();
+    await expect(result).toBeFocused();
+    await finder.getByRole('button', { name: 'Close command palette' }).click();
+
+    await chooseWorkspace(page, '#manage-projects');
+    await chooseManagedProject(page, projectId);
+    await page.getByRole('button', { name: 'View timesheets' }).click();
+    await expect(page.locator('#time-project-filter')).toHaveJSProperty('value', projectId);
+    await expect(page.getByRole('heading', { name: 'Timesheets', exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await expect(page.locator('select, input[type=date], input[type=time], input[type=datetime-local]')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Choose date range' }).click();
+    const from = page.getByLabel('From', { exact: true });
+    const dateTrigger = page.getByRole('button', { name: 'Open calendar for from' });
+    await from.fill('2026-09-15');
+    await dateTrigger.click();
+    const datePicker = page.getByRole('dialog', { name: 'From calendar' });
+    const selected = datePicker.locator('[data-date="2026-09-15"]');
+    await expect(selected).toBeFocused();
+    const popup = await datePicker.boundingBox();
+    assert.ok(popup.x >= 0 && popup.x + popup.width <= 320);
+    await capture(page, 'custom-date-picker-mobile');
+    await selected.press('ArrowRight');
+    await expect(datePicker.locator('[data-date="2026-09-16"]')).toBeFocused();
+    await page.keyboard.press('PageDown');
+    await expect(datePicker.locator('[data-date="2026-10-16"]')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(from).toHaveValue('2026-10-16');
+    await expect(dateTrigger).toBeFocused();
+});
+
+test('opens the command palette with Ctrl+K from Timesheets and restores the previous focus on close', async t => {
+    const { page } = await workspace(t, { platform: 'Win32' });
+    const trigger = page.getByRole('button', { name: 'Search Workboard', exact: true });
+    await expect(trigger).toHaveAttribute('aria-keyshortcuts', 'Control+K');
+    await expect(trigger.locator('kbd')).toHaveText('Ctrl K');
+    await chooseWorkspace(page, '#show-timesheets');
+    const search = page.getByRole('button', { name: 'Timesheets options' });
+    await search.focus();
+    await search.press('Control+k');
+    const query = page.getByRole('dialog', { name: 'Command palette' }).getByLabel('Search Workboard');
+    await expect(query).toBeFocused();
+    await query.fill('calendar');
+    await page.keyboard.press('Escape');
+    await expect(search).toBeFocused();
+});
+
+test('centers Workboard search and opens pages, projects, actions, and historical time entries', async t => {
+    const { page, state } = await workspace(t, {
+        context: { viewport: { width: 1440, height: 900 }, timezoneId: 'Europe/Brussels' },
+        state: { timeEntries: [{
+            id: 'old-entry', projectId, ticketId: null, activityTitle: 'Historical planning',
+            description: 'Budget handover', startTime: '2024-01-03T08:00:00Z', endTime: '2024-01-03T09:00:00Z'
+        }] }
+    });
+    const trigger = page.getByRole('banner').getByRole('button', { name: 'Search Workboard' });
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    const query = palette.getByLabel('Search Workboard');
+    const expectCentered = async () => {
+        const [header, button] = await Promise.all([page.getByRole('banner').boundingBox(), trigger.boundingBox()]);
+        assert.ok(Math.abs((header.x + header.width / 2) - (button.x + button.width / 2)) <= 1);
+    };
+
+    await expectCentered();
+    await capture(page, 'command-palette-trigger');
+    const entryReads = () => state.requests.filter(request => request.resource === 'time-entries' && request.method === 'GET').length;
+    await trigger.click();
+    assert.equal(entryReads(), 0);
+    await capture(page, 'command-palette-desktop');
+    await query.fill('calendar');
+    await query.press('ArrowDown');
+    await expect(palette.getByRole('button', { name: 'Calendar', exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Calendar', exact: true })).toBeVisible();
+
+    await trigger.click();
+    await query.fill('another project');
+    await palette.getByRole('button', { name: 'Another project', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Another project', exact: true })).toBeFocused();
+
+    await page.setViewportSize({ width: 320, height: 800 });
+    await expectCentered();
+    await trigger.click();
+    await query.fill('budget 2024-01-03');
+    const historical = palette.getByRole('button', { name: /Historical planning/ });
+    await expect(historical).toBeVisible();
+    const count = entryReads();
+    await query.fill('historical');
+    await expect(historical).toBeVisible();
+    assert.equal(entryReads(), count);
+    await capture(page, 'command-palette-mobile');
+    await query.press('Enter');
+    const editor = page.getByRole('dialog', { name: 'Edit time entry' });
+    await expect(editor.getByRole('textbox', { name: 'Activity title' })).toHaveValue('Historical planning');
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+    await trigger.click();
+    await query.fill('create task');
+    await query.press('Enter');
+    const composer = page.getByRole('dialog', { name: 'New ticket' });
+    await expect(composer).toBeVisible();
+    await composer.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+    await trigger.click();
+    await query.fill('export');
+    await palette.getByRole('button', { name: 'Export timesheets', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Export timesheets' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Timesheets', exact: true })).toBeVisible();
+});
+
+test('opens the Export page with Calendar defaults and shares preferences with the quick dialog', async t => {
+    const { page } = await workspace(t, {
+        now: '2026-09-15T12:00:00Z',
+        context: { viewport: { width: 1440, height: 900 }, timezoneId: 'Europe/Brussels' },
+        state: { timeEntries: [
+            { id: 'export-page-entry', projectId, ticketId: assignedId, externalTicketNumber: null, activityTitle: 'Release notes',
+                startTime: '2026-09-15T08:00:00Z', endTime: '2026-09-15T09:00:00Z' },
+            { id: 'export-page-other', projectId: otherProjectId, activityTitle: 'Other project work',
+                startTime: '2026-09-15T10:00:00Z', endTime: '2026-09-15T11:00:00Z' }
+        ] }
+    });
+
+    await chooseWorkspace(page, '#show-calendar');
+    await page.getByRole('button', { name: /^Calendar options/ }).click();
+    await choose(page.locator('#time-project-filter'), projectId);
+    await page.keyboard.press('Escape');
+    await chooseWorkspace(page, '#show-export');
+    await expect(page).toHaveURL(/#export$/);
+    const exportPage = page.getByRole('region', { name: 'Export timesheets', exact: true });
+    await expect(exportPage.getByRole('heading', { name: 'Export timesheets', exact: true })).toBeFocused();
+    const first = exportPage.getByRole('textbox', { name: 'First date' });
+    const last = exportPage.getByRole('textbox', { name: 'Last date' });
+    await expect(first).toHaveValue('2026-09-14');
+    await expect(last).toHaveValue('2026-09-20');
+    const preview = exportPage.getByRole('region', { name: 'Export preview' });
+    await expect(preview.getByRole('cell', { name: 'Release notes' })).toBeVisible();
+    await expect(preview.getByRole('cell', { name: 'Other project work' })).toHaveCount(0);
+    await choose(exportPage.locator('#time-export-format'), 'YYYY-MM-DD');
+    await expect(preview.getByRole('cell', { name: '2026-09-15', exact: true })).toBeVisible();
+    await capture(page, 'export-page-desktop');
+
+    const downloading = page.waitForEvent('download');
+    await exportPage.getByRole('button', { name: 'Download CSV' }).click();
+    const download = await downloading;
+    assert.equal(download.suggestedFilename(), 'workboard-timesheets-2026-09-14_to_2026-09-20.csv');
+    const csv = await fs.readFile(await download.path(), 'utf8');
+    assert.match(csv, /2026-09-15,10:00,11:00,60,Workboard,,Release notes/);
+    assert.doesNotMatch(csv, /Other project work/);
+
+    await page.setViewportSize({ width: 320, height: 800 });
+    await exportPage.getByText('Projects, columns, and date format', { exact: true }).click();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await capture(page, 'export-page-mobile');
+    await page.goBack();
+    await expect(page).toHaveURL(/#calendar$/);
+    await page.getByRole('group', { name: 'Calendar toolbar' }).getByRole('button', { name: 'Export', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Export timesheets' });
+    await expect(dialog.getByRole('cell', { name: '2026-09-15', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('textbox', { name: 'First date' })).toHaveValue('2026-09-14');
+    await dialog.getByRole('button', { name: 'Close timesheet export' }).click();
+
+    await page.getByRole('button', { name: 'Search Workboard' }).click();
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    await palette.getByRole('searchbox').fill('export');
+    await palette.getByRole('button', { name: 'Export', exact: true }).click();
+    await expect(exportPage).toBeVisible();
+    await expect(exportPage.getByRole('cell', { name: '2026-09-15', exact: true })).toBeVisible();
+});
+
+test('exports a filtered period with clipped intervals, a preview, and complete copy and download output', async t => {
+    const historicalId = '00000000-0000-0000-0000-000000000033';
+    const { page, state } = await workspace(t, {
+        context: { timezoneId: 'Europe/Brussels', viewport: { width: 375, height: 812 } },
+        state: {
+            historicalTickets: [{ id: historicalId, projectId, title: 'Archived work', externalTicketNumber: 'ARCH-123', status: 'DONE' }],
+            timeEntries: [{
+                id: 'entry-start', projectId, ticketId: historicalId, externalTicketNumber: 'ARCH-123', activityTitle: 'Investigate, "recheck"',
+                description: '=1+2', startTime: '2026-09-14T20:30:00Z', endTime: '2026-09-14T22:30:00Z'
+            }, ...Array.from({ length: 51 }, (_, index) => ({
+                id: 'other-' + index, projectId: otherProjectId, activityTitle: 'Other work ' + index,
+                startTime: '2026-09-15T15:00:00Z', endTime: '2026-09-15T15:15:00Z'
+            })), {
+                id: 'entry-end', projectId, ticketId: historicalId, externalTicketNumber: 'ARCH-123', activityTitle: 'Overnight, follow up',
+                startTime: '2026-09-15T21:15:00Z', endTime: '2026-09-16T00:00:00Z'
+            }]
+        }
+    });
+    await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+            value: { writeText: async value => { window.copiedExport = value; } }
+        });
+    });
+    await chooseWorkspace(page, '#show-timesheets');
+    await page.getByRole('button', { name: /^Timesheets options/ }).click();
+    await choose(page.locator('#time-project-filter'), projectId);
+    await page.getByRole('button', { name: 'Choose date range' }).click();
+    await page.getByRole('textbox', { name: 'From', exact: true }).fill('2026-09-15');
+    await page.getByRole('textbox', { name: 'Through', exact: true }).fill('2026-09-15');
+    await page.getByRole('button', { name: 'Apply dates' }).click();
+    await page.getByRole('button', { name: /^Timesheets options/ }).click();
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Export timesheets' });
+    await expect(dialog.getByRole('textbox', { name: 'First date' })).toHaveValue('2026-09-15');
+    await expect(dialog.getByRole('textbox', { name: 'Last date' })).toHaveValue('2026-09-15');
+    await expect(dialog.getByRole('status')).toContainText('2 entries · 75 minutes');
+    await expect(dialog.getByRole('cell', { name: 'ARCH-123', exact: true })).toHaveCount(2);
+    assert.equal(state.requests.filter(item => item.resource === 'tickets' && item.method === 'GET' && item.id === historicalId).length, 0);
+    await capture(page, 'timesheets-export-mobile');
+
+    await dialog.getByText('Projects, columns, and date format').click();
+    await dialog.getByRole('button', { name: 'Description', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Move Description earlier' }).click();
+    await choose(dialog.locator('#time-export-format'), 'YYYY-MM-DD');
+    await expect(dialog.getByRole('columnheader')).toHaveText([
+        'Date', 'Start time', 'End time', 'Total minutes', 'Project', 'Ticket number', 'Description', 'Title'
+    ]);
+    const copied = page.waitForFunction(() => window.copiedExport?.includes('ARCH-123'));
+    await dialog.getByRole('button', { name: 'Copy table', exact: true }).click();
+    await copied;
+    const table = await page.evaluate(() => window.copiedExport);
+    assert.match(table, /^2026-09-15\t00:00\t00:30\t30\tWorkboard\tARCH-123\t'=1\+2\t"Investigate, ""recheck"""/);
+    await dialog.getByRole('button', { name: 'Copy CSV', exact: true }).click();
+    await expect(dialog.getByRole('status')).toHaveText('CSV copied.');
+    const csv = await page.evaluate(() => window.copiedExport);
+    assert.match(csv, /2026-09-15,23:15,2026-09-16 00:00,45,Workboard,ARCH-123,,"Overnight, follow up"$/);
+
+    await dialog.getByRole('button', { name: 'All projects', exact: true }).click();
+    await expect(dialog.getByRole('status')).toContainText('53 entries');
+    await expect(dialog.locator('#time-export-rows tr')).toHaveCount(50);
+    const downloading = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download CSV', exact: true }).click();
+    const download = await downloading;
+    assert.equal(download.suggestedFilename(), 'workboard-timesheets-2026-09-15_to_2026-09-15.csv');
+    const file = await fs.readFile(await download.path(), 'utf8');
+    assert.equal(file.split('\r\n').length, 54);
+    assert.match(file, /Workboard,ARCH-123/);
+    assert.match(file, /Other work 50/);
+
+    await dialog.getByRole('button', { name: 'Clear selection' }).click();
+    await expect(dialog.getByRole('status')).toContainText('No entries match the selected projects.');
+    await expect(dialog.getByRole('button', { name: 'Download CSV' })).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Close timesheet export' }).click();
+    await page.reload();
+    await page.getByRole('button', { name: /^Timesheets options/ }).click();
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await expect(dialog.getByRole('columnheader')).toHaveText([
+        'Date', 'Start time', 'End time', 'Total minutes', 'Project', 'Ticket number', 'Description', 'Title'
+    ]);
+    await expect(dialog.getByRole('cell', { name: '2026-09-15', exact: true }).first()).toBeVisible();
+});
+
+test('shows the year on historical dates and on both sides of New Year', async t => {
+    const { page } = await workspace(t, {
+        now: '2026-02-01T12:00:00Z',
+        context: { timezoneId: 'UTC', viewport: { width: 1440, height: 900 } },
+        state: { timeEntries: [
+            { id: 'previous-year', projectId, ticketId: assignedId, activityTitle: 'December review',
+                startTime: '2025-12-30T09:00:00Z', endTime: '2025-12-30T10:00:00Z' },
+            { id: 'year-end', projectId, ticketId: assignedId, activityTitle: 'Year-end handover',
+                startTime: '2025-12-31T23:00:00Z', endTime: '2026-01-01T01:00:00Z' },
+            { id: 'current-year', projectId, ticketId: assignedId, activityTitle: 'January review',
+                startTime: '2026-01-02T09:00:00Z', endTime: '2026-01-02T10:00:00Z' }
+        ] }
+    });
+
+    await chooseWorkspace(page, '#show-timesheets');
+    await page.getByRole('button', { name: 'Choose date range' }).click();
+    await page.getByRole('textbox', { name: 'From', exact: true }).fill('2025-12-29');
+    await page.getByRole('textbox', { name: 'Through', exact: true }).fill('2026-01-02');
+    await page.getByRole('button', { name: 'Apply dates' }).click();
+    await expect(page.locator('#time-range-heading')).toHaveText(/2025.*2026/);
+    const heading = title => page.locator('.time-day').filter({ hasText: title }).locator('h3');
+    await expect(heading('December review')).toContainText('2025');
+    await expect(heading('January review')).not.toContainText('2026');
+    await page.setViewportSize({ width: 1920, height: 900 });
+    const days = page.locator('#time-entries');
+    await expect(days).toHaveCSS('gap', '8px');
+    await expect(days.locator('.time-day-heading').first()).toHaveCSS('padding', '8px');
+    await expect(days.locator('.time-entry').first()).toHaveCSS('padding', '8px');
+    const [first, second] = await Promise.all([days.locator('.time-day').nth(0).boundingBox(),
+        days.locator('.time-day').nth(1).boundingBox()]);
+    assert.ok(Math.abs(second.x - first.x - first.width - 8) <= 1);
+    await capture(page, 'timesheets-matched-gutters');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('button', { name: 'Choose date range' }).click();
+    await expect(page.locator('#time-days-overview [data-date="2025-12-31"]')).toContainText('2025');
+    await expect(page.locator('#time-days-overview [data-date="2026-01-01"]')).toContainText('2026');
+    await page.getByRole('button', { name: 'Choose date range' }).click();
+    await page.getByRole('button', { name: 'Ticket history for entry: Year-end handover' }).click();
+    const history = page.getByRole('dialog', { name: 'Time history' });
+    await expect(history.locator('[data-entry-id=previous-year] .time-entry-meta')).toContainText('2025');
+    await expect(history.locator('[data-entry-id=year-end] .time-entry-meta')).toHaveText(/2025.*2026/);
+    await expect(history.locator('[data-entry-id=current-year] .time-entry-meta')).not.toContainText('2026');
+    await history.getByRole('button', { name: 'Close time history' }).click();
+
+    await chooseWorkspace(page, '#show-calendar');
+    await expect(page.locator('.calendar-day-year')).toHaveText(['2025', '2025', '2025', '2026', '2026', '2026', '2026']);
+    await expect(page.getByRole('button', { name: /Edit calendar entry: Year-end handover.*2025.*2026/ }).first()).toBeVisible();
+    const calendarOptions = page.getByRole('button', { name: 'Calendar options', exact: true });
+    await expect(page.locator('#calendar-period-label')).toHaveText(/2025.*2026/);
+    await calendarOptions.click();
+    await page.getByRole('button', { name: 'Month', exact: true }).click();
+    await expect(page.locator('.calendar-month-day[data-calendar-date="2026-01-01"] .calendar-month-year')).toHaveText('2026');
+    await calendarOptions.click();
+    await page.getByRole('button', { name: 'Day', exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const phoneWeek = page.getByRole('group', { name: 'Days of the week' });
+    await expect(phoneWeek.locator('[data-date="2025-12-31"]')).toContainText('2025');
+    await expect(phoneWeek.locator('[data-date="2026-01-01"]')).toContainText('2026');
+});
+
+test('configures project ticket links and opens numbered tickets from the board and timesheets', async t => {
+    const historicalId = '00000000-0000-0000-0000-000000000033';
+    const number = 'EPROC2022-16480/ARCH?';
+    const prefix = 'https://jira.example/browse/';
+    const destination = prefix + 'EPROC2022-16480%2FARCH%3F';
+    const { page, state } = await workspace(t, {
+        now: '2026-09-15T12:00:00Z',
+        context: { viewport: { width: 1440, height: 900 }, timezoneId: 'UTC' },
+        state: {
+            tickets: [
+                { id: assignedId, title: 'Board ticket', externalTicketNumber: 'TEAM-12', status: 'TODO', projectId },
+                { id: unassignedId, title: 'Other project ticket', externalTicketNumber: 'TEAM-13', status: 'TODO', projectId: otherProjectId }
+            ],
+            historicalTickets: [{ id: historicalId, title: 'Archived migration', externalTicketNumber: number, status: 'DONE', projectId }],
+            timeEntries: [
+                { id: 'logged-migration', projectId, ticketId: historicalId, activityTitle: 'Search & dashboards migration',
+                    startTime: '2026-09-15T09:00:00Z', endTime: '2026-09-15T12:00:00Z' },
+                { id: 'quick-review', projectId, ticketId: assignedId, activityTitle: 'Review dashboard',
+                    startTime: '2026-09-15T13:00:00Z', endTime: '2026-09-15T13:15:00Z' }
+            ]
+        }
+    });
+    await page.context().route('https://jira.example/**', route => route.fulfill({ body: 'Jira ticket' }));
+    await expect(page.getByRole('link', { name: 'TEAM-12' })).toHaveCount(0);
+    await chooseWorkspace(page, '#manage-projects');
+    await projectRow(page, projectId).click();
+    const prefixField = page.getByLabel('Ticket URL prefix');
+    const save = page.getByRole('button', { name: 'Save ticket links' });
+    for (const invalid of ['javascript:alert(1)', 'https://user@jira.example/browse/', 'https://jira.example']) {
+        await prefixField.fill(invalid);
+        await save.click();
+        await expect(prefixField).toHaveAttribute('aria-invalid', 'true');
+    }
+    await prefixField.fill(prefix);
+    await save.click();
+    await expect(page.getByText('Ticket links saved.')).toBeVisible();
+    assert.deepEqual(state.writes, []);
+    await page.reload();
+    await expect(prefixField).toHaveValue(prefix);
+    await page.getByRole('button', { name: 'Open board' }).click();
+    const boardLink = page.getByRole('link', { name: 'TEAM-12', exact: true });
+    await expect(boardLink).toHaveAttribute('href', prefix + 'TEAM-12');
+    const openedFromBoard = page.waitForEvent('popup');
+    await boardLink.click();
+    const boardPopup = await openedFromBoard;
+    await expect(boardPopup).toHaveURL(prefix + 'TEAM-12');
+    await boardPopup.close();
+    const boardCard = page.locator(`[data-ticket-id="${assignedId}"]`);
+    const menuTrigger = boardCard.locator('.ticket-menu-trigger');
+    await menuTrigger.click();
+    const logTime = boardCard.getByRole('button', { name: 'Log time', exact: true });
+    await expect(logTime).toHaveText('Log time');
+    await expect(logTime.locator('use[href$="#log-time"]')).toHaveCount(1);
+    await logTime.click();
+    const newEntry = page.getByRole('dialog', { name: 'New time entry' });
+    await expect(newEntry.locator('#entry-selected-ticket-title')).toContainText('TEAM-12');
+    await newEntry.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(menuTrigger).toBeFocused();
+    await expect(page.getByRole('link', { name: 'TEAM-13', exact: true })).toHaveCount(0);
+    await page.locator('#open-command-palette').click();
+    const finder = page.getByRole('dialog', { name: 'Command palette' });
+    await finder.getByLabel('Search Workboard').fill('Archived migration');
+    const result = finder.locator('.palette-ticket-row');
+    const ticketLink = result.locator('.palette-ticket-meta').getByRole('link', { name: number });
+    await expect(ticketLink).toHaveAttribute('href', destination);
+    await expect(result.locator('.palette-ticket-meta')).toContainText('Workboard');
+    await ticketLink.hover();
+    await expect(result).toHaveCSS('background-color', 'rgb(241, 243, 247)');
+    await capture(page, 'command-palette-ticket-row');
+    const openedFromPalette = page.waitForEvent('popup');
+    await ticketLink.click();
+    const palettePopup = await openedFromPalette;
+    await expect(palettePopup).toHaveURL(destination);
+    await palettePopup.close();
+    await expect(finder).toBeVisible();
+    await finder.locator('#close-command-palette').click();
+
+    await chooseWorkspace(page, '#show-timesheets');
+    const listLink = page.getByRole('link', { name: number, exact: true });
+    await expect(listLink).toHaveAttribute('href', destination);
+    await expect(listLink).toHaveAttribute('rel', 'noopener noreferrer');
+    const opened = page.waitForEvent('popup');
+    await listLink.click();
+    const popup = await opened;
+    await expect(popup).toHaveURL(destination);
+    await popup.close();
+    await page.getByRole('button', { name: 'Edit time entry: Search & dashboards migration' }).click();
+    const editor = page.getByRole('dialog', { name: 'Edit time entry' });
+    await expect(editor.getByRole('link', { name: number })).toHaveAttribute('href', destination);
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+    await chooseWorkspace(page, '#show-calendar');
+    const calendar = page.getByRole('region', { name: 'Time entry calendar' });
+    const calendarLink = calendar.getByRole('link', { name: number, exact: true });
+    await expect(calendarLink).toHaveAttribute('href', destination);
+    const entry = calendar.locator('[data-calendar-entry="logged-migration"]');
+    const activity = await entry.locator('.calendar-event-title').boundingBox();
+    const card = await entry.boundingBox();
+    const time = await entry.locator('.calendar-event-time').boundingBox();
+    const ticket = await calendarLink.boundingBox();
+    assert.ok(activity.width >= card.width - 16);
+    assert.ok(activity.height > 20);
+    assert.ok(ticket.y >= time.y + time.height);
+    await expect(calendarLink.locator('.external-ticket-number')).toBeVisible();
+    const shortLink = calendar.locator('[data-calendar-entry="quick-review"]').getByRole('link', { name: 'TEAM-12' });
+    await expect(shortLink.locator('.external-ticket-number')).toBeHidden();
+    assert.ok((await shortLink.boundingBox()).width <= 20);
+    await capture(page, 'calendar-ticket-labels');
+    const openedFromCalendar = page.waitForEvent('popup');
+    await calendarLink.click();
+    const calendarPopup = await openedFromCalendar;
+    await expect(calendarPopup).toHaveURL(destination);
+    await calendarPopup.close();
+    await expect(editor).toBeHidden();
+    await expect(page.getByRole('dialog', { name: 'New time entry' })).toBeHidden();
+    await entry.click({ position: { x: 30, y: card.height - 20 } });
+    await expect(editor).toBeVisible();
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.setViewportSize({ width: 1000, height: 900 });
+    await expect(calendarLink.locator('.external-ticket-number')).toBeHidden();
+    assert.ok((await calendarLink.boundingBox()).width <= 20);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('button', { name: 'Calendar options' }).click();
+    await page.getByRole('button', { name: 'Month', exact: true }).click();
+    await expect(calendarLink).toBeVisible();
+    await expect(calendarLink.locator('.external-ticket-number')).toBeHidden();
+    await page.getByRole('button', { name: 'Calendar options' }).click();
+    await page.getByRole('button', { name: 'Day', exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 850 });
+    await expect(calendarLink).toBeVisible();
+    assert.equal((await calendarLink.boundingBox()).width, 44);
+    await expect(calendarLink.locator('.external-ticket-number')).toBeHidden();
+    await capture(page, 'calendar-ticket-icons-mobile');
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    await chooseWorkspace(page, '#manage-projects');
+    await projectRow(page, otherProjectId).click();
+    await expect(prefixField).toHaveValue('');
+    await projectRow(page, projectId).click();
+    await expect(prefixField).toHaveValue(prefix);
+    state.user = { id: 'user-2', email: 'another@example.com' };
+    await page.reload();
+    await projectRow(page, projectId).click();
+    await expect(prefixField).toHaveValue('');
+    state.user = { id: 'user-1', email: 'alex@example.com' };
+    await page.reload();
+    await projectRow(page, projectId).click();
+    await prefixField.clear();
+    await save.click();
+    await expect(page.getByText('Ticket links cleared.')).toBeVisible();
+    await chooseWorkspace(page, '#show-timesheets');
+    await expect(page.getByText('Search & dashboards migration', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: number })).toHaveCount(0);
+});
+
+test('shows Statistics charts with local-day totals, project filtering and prior-period comparisons', async t => {
+    const { page, state } = await workspace(t, {
+        now: '2026-03-30T12:00:00Z',
+        context: { viewport: { width: 1440, height: 900 }, timezoneId: 'Europe/Brussels', locale: 'en-GB' },
+        state: { timeEntries: [
+            { id: 'prior', projectId, activityTitle: 'Prior work', startTime: '2026-03-20T09:00:00Z', endTime: '2026-03-20T11:00:00Z' },
+            { id: 'range-boundary', projectId, ticketId: assignedId, activityTitle: 'Across periods',
+                startTime: '2026-03-23T22:30:00Z', endTime: '2026-03-24T00:30:00Z' },
+            { id: 'clock-change', projectId, ticketId: assignedId, activityTitle: 'Across midnight and DST',
+                startTime: '2026-03-28T22:30:00Z', endTime: '2026-03-29T02:30:00Z' },
+            { id: 'unticketed', projectId: otherProjectId, activityTitle: 'Planning',
+                startTime: '2026-03-29T12:00:00Z', endTime: '2026-03-29T14:00:00Z' },
+            { id: 'today', projectId, ticketId: assignedId, activityTitle: 'Release notes',
+                startTime: '2026-03-30T10:00:00Z', endTime: '2026-03-30T11:00:00Z' }
+        ] }
+    });
+    await page.getByRole('button', { name: 'Search Workboard' }).click();
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    await palette.getByRole('searchbox').fill('dashboard');
+    await palette.getByRole('button', { name: 'Statistics', exact: true }).click();
+    await expect(page).toHaveURL(/#statistics$/);
+    const metric = label => page.locator('.statistics-metric').filter({ has: page.getByText(label, { exact: true }) });
+    await expect(metric('Logged time')).toContainText('11h');
+
+    await choose(page.locator('#statistics-period'), '7');
+    await expect(metric('Logged time')).toContainText('8h 30m');
+    await expect(metric('Logged time')).toContainText('+240% vs prior period');
+    await expect(metric('Entries')).toContainText('4');
+    await expect(metric('Active days')).toContainText('4');
+    await expect(metric('Average per active day')).toContainText('2h 7m');
+    const chart = page.locator('#statistics-trend');
+    const peak = chart.getByRole('button', { name: /29 Mar.*5h 30m/ });
+    await expect(peak).toHaveAttribute('aria-pressed', 'true');
+    await peak.focus();
+    await peak.press('ArrowLeft');
+    await expect(page.locator('#statistics-point-detail')).toContainText('30m');
+    await expect(page.locator('#statistics-projects')).toContainText('Workboard6h 30m');
+    await expect(page.locator('#statistics-coverage')).toContainText('76.5% of logged time linked');
+    await expect(page.locator('#statistics-board')).toContainText('To do1');
+    await capture(page, 'statistics-desktop');
+
+    await choose(page.locator('#statistics-project'), projectId);
+    await expect(metric('Logged time')).toContainText('6h 30m');
+    await expect(page.locator('#statistics-coverage')).toContainText('100% of logged time linked');
+    await expect(page.locator('#statistics-projects')).not.toContainText('Another project');
+    await expect(page.locator('#statistics-board')).toContainText('In progress0');
+    state.timeEntries = state.timeEntries.filter(entry => entry.id !== 'today');
+    await page.getByRole('button', { name: 'Refresh Statistics' }).click();
+    await expect(metric('Logged time')).toContainText('5h 30m');
+
+    await page.setViewportSize({ width: 320, height: 780 });
+    await expect(page.getByRole('heading', { name: 'Statistics', exact: true })).toBeVisible();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight)).toBe(780);
+    await capture(page, 'statistics-mobile');
+    await page.locator('#statistics-content').evaluate(element => { element.scrollTop = element.scrollHeight; });
+    await expect(page.getByRole('heading', { name: 'Board snapshot' })).toBeInViewport();
+
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Statistics', exact: true })).toBeVisible();
+    await expect(metric('Logged time')).toContainText('10h');
+    await choose(page.locator('#statistics-period'), '90');
+    await expect(chart.getByRole('button')).toHaveCount(13);
+    await expect(metric('Logged time')).toContainText('10h');
+    assert.deepEqual(state.writes, []);
+});
+
+test('keeps every Timesheets day and entry readable in a year-long range', async t => {
+    const { page } = await workspace(t, {
+        now: '2026-12-11T12:00:00Z',
+        context: { viewport: { width: 1920, height: 900 }, timezoneId: 'UTC' },
+        state: { timeEntries: Array.from({ length: 839 }, (_, index) => {
+            const day = new Date(Date.UTC(2025, 11, 7 + Math.floor(index * 371 / 838)));
+            const date = day.toISOString().slice(0, 10);
+            return {
+                id: 'year-entry-' + index,
+                projectId,
+                activityTitle: 'Historical activity ' + index,
+                startTime: date + 'T09:00:00Z',
+                endTime: date + 'T10:00:00Z'
+            };
+        }) }
+    });
+    await chooseWorkspace(page, '#show-timesheets');
+    await page.getByRole('button', { name: 'Choose date range' }).click();
+    await page.getByRole('textbox', { name: 'From', exact: true }).fill('2025-12-07');
+    await page.getByRole('textbox', { name: 'Through', exact: true }).fill('2026-12-13');
+    await page.getByRole('button', { name: 'Apply dates' }).click();
+    const entries = page.locator('#time-entries');
+    await expect(entries.locator('.time-entry')).toHaveCount(839);
+    const [first, second, third] = await entries.locator('.time-day').evaluateAll(days =>
+        days.slice(0, 3).map(day => {
+            const { x, top, bottom } = day.getBoundingClientRect();
+            const lastEntry = day.querySelector('.time-entry:last-child').getBoundingClientRect();
+            return { x, top, bottom, lastEntryBottom: lastEntry.bottom };
+        }));
+    assert.equal(first.top, second.top);
+    assert.ok(second.x > first.x);
+    assert.ok(third.top >= Math.max(first.bottom, second.bottom));
+    for (const day of [first, second, third]) assert.ok(day.bottom >= day.lastEntryBottom);
+    await capture(page, 'timesheets-year-range');
+    await entries.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    const lastEdit = entries.getByRole('button', { name: 'Edit time entry: Historical activity 838', exact: true });
+    await expect(lastEdit).toBeInViewport();
+    await lastEdit.click();
+    await expect(page.getByRole('dialog', { name: 'Edit time entry' }).getByLabel('Activity title'))
+        .toHaveValue('Historical activity 838');
+    assert.equal(await page.evaluate(() => window.scrollY), 0);
+});
+
+test('uses the shared five-size type scale across Workboard', async t => {
+    const sizes = ['12px', '14px', '16px', '22px', '28px'];
+    const renderedSizes = page => page.evaluate(() => [...new Set(
+        [...document.querySelectorAll('body *')].filter(node => {
+            const box = node.getBoundingClientRect();
+            if (box.width <= 1 || box.height <= 1 || getComputedStyle(node).visibility !== 'visible') return false;
+            return node.matches('input, textarea') || [...node.childNodes]
+                .some(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim());
+        }).map(node => getComputedStyle(node).fontSize)
+    )]);
+    const assertScale = async (page, screen) => {
+        const unexpected = (await renderedSizes(page)).filter(size => !sizes.includes(size));
+        assert.deepEqual(unexpected, [], screen);
+    };
+    const { page: login } = await workspace(t, { state: { authenticated: false } });
+    await assertScale(login, 'Sign in');
+
+    const { page } = await workspace(t);
+    for (const width of [1440, 320]) {
+        await page.setViewportSize({ width, height: 850 });
+        for (const view of ['board', 'timesheets', 'calendar', 'projects', 'statistics', 'export']) {
+            await page.goto(view === 'board' ? origin : origin + '/#' + view);
+            await expect(page.locator(`#workspace[data-view="${view}"]`)).toBeVisible();
+            await expect(page.locator('#refresh')).toBeEnabled();
+            await assertScale(page, view + ' at ' + width + 'px');
+        }
+        await page.getByRole('button', { name: 'Search Workboard', exact: true }).click();
+        await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
+        await assertScale(page, 'Command palette');
+        await page.keyboard.press('Escape');
+    }
+});
+
+test('keeps each context bar flush and scrolls dense content inside the viewport', async t => {
+    const { page } = await workspace(t, {
+        now: '2026-09-15T12:00:00Z',
+        context: { viewport: { width: 1440, height: 900 }, timezoneId: 'UTC' },
+        state: {
+            projects: [{ id: projectId, name: 'Workboard' }, ...Array.from({ length: 28 }, (_, index) =>
+                ({ id: 'project-' + index, name: 'Extra project ' + index }))],
+            timeEntries: Array.from({ length: 24 }, (_, index) => ({
+                id: 'workspace-entry-' + index, projectId, activityTitle: 'Entry ' + index,
+                startTime: '2026-09-15T09:00:00Z', endTime: '2026-09-15T10:00:00Z'
+            }))
+        }
+    });
+    const pages = [
+        ['#show-board', 'Board', '.board-context', 'Refresh board'],
+        ['#show-timesheets', 'Timesheets', '.timesheets-toolbar', 'New entry'],
+        ['#show-calendar', 'Calendar', '#calendar-toolbar', 'New entry'],
+        ['#manage-projects', 'Projects', '.projects-context', 'New project']
+    ];
+    for (const width of [1440, 320]) {
+        await page.setViewportSize({ width, height: 850 });
+        const workspaceInsets = [];
+        for (const [destination, label, content, action] of pages) {
+            await chooseWorkspace(page, destination);
+            const heading = page.getByRole('heading', { name: label, level: 1, exact: true });
+            await expect(heading).toBeVisible();
+            const section = page.locator(content);
+            await expect(section).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+            await expect(section).toHaveCSS('box-shadow', /rgba/);
+            await expect(heading).toHaveCSS('color', 'rgb(22, 35, 60)');
+            await expect(heading).toHaveCSS('font-size', '16px');
+            const { x, y, width: sectionWidth } = await section.boundingBox();
+            const title = await heading.boundingBox();
+            const button = section.getByRole('button', { name: action, exact: true });
+            await expect(button).toBeVisible();
+            await expect(button).toHaveCSS('border-top-width', '1px');
+            await expect(section.locator('.create-action:visible')).toHaveCSS('background-color', 'rgb(255, 165, 92)');
+            if (label === 'Board') {
+                await expect(section.locator('.search-input')).toHaveCSS('border-top-width', '1px');
+                if (width === 1440) {
+                    await expect(section.locator('#project-filter .picker-trigger')).toHaveCSS('border-top-width', '1px');
+                }
+            }
+            if (label === 'Calendar' || label === 'Timesheets') {
+                await expect(section.locator('.period-controls')).toHaveCSS('border-top-width', '1px');
+                await expect(section.locator('.period-controls > button:first-child')).toHaveCSS('border-right-width', '1px');
+            }
+            const actionBox = await button.boundingBox();
+            assert.ok(actionBox.height >= (width === 320 ? 44 : 34));
+            if (width === 1440) {
+                const toolbar = await section.boundingBox();
+                assert.ok(toolbar.height <= 44, `${label} toolbar is ${toolbar.height}px`);
+            }
+            assert.ok(title.x < actionBox.x);
+            assert.ok(Math.abs((title.y + title.height / 2) - (actionBox.y + actionBox.height / 2)) <= 2);
+            const workspaceContent = page.locator(label === 'Board' ? '#board' : label === 'Projects' ? '.projects-layout' :
+                label === 'Calendar' ? '#time-calendar' : '#time-entries');
+            await expect(workspaceContent).toBeVisible();
+            if (label === 'Calendar' || label === 'Timesheets') {
+                await expect(page.locator('#timesheets-feedback')).toBeEmpty();
+            }
+            const contentBox = await workspaceContent.evaluate(node => {
+                const { x, y, width, height } = node.getBoundingClientRect();
+                const style = getComputedStyle(node);
+                const left = parseFloat(style.paddingLeft);
+                const right = parseFloat(style.paddingRight);
+                const top = parseFloat(style.paddingTop);
+                const bottom = parseFloat(style.paddingBottom);
+                return { x: x + left, y: y + top, width: width - left - right, height: height - top - bottom };
+            });
+            if (label === 'Board') {
+                const alternateAdd = width === 320 ? '#new-board-ticket' : '#new-mobile-ticket';
+                await expect(section.locator(alternateAdd)).toBeHidden();
+                const aboveBoard = width === 320 ? page.locator('#board-status-nav') : section;
+                const aboveBox = await aboveBoard.boundingBox();
+                assert.ok(Math.abs(contentBox.y - aboveBox.y - aboveBox.height) <= 1);
+                assert.ok(Math.abs(contentBox.y + contentBox.height - 850) <= 1);
+                const columns = await workspaceContent.locator('.column:visible').all();
+                assert.equal(columns.length, width === 320 ? 1 : 3);
+                let edge = x;
+                for (const column of columns) {
+                    const box = await column.boundingBox();
+                    assert.ok(Math.abs(box.x - edge) <= 1);
+                    assert.ok(Math.abs(box.y - contentBox.y) <= 1);
+                    assert.ok(Math.abs(box.height - contentBox.height) <= 1);
+                    edge = box.x + box.width;
+                }
+                assert.ok(Math.abs(edge - width) <= 1);
+            }
+            assert.ok(Math.abs(contentBox.x - (['Board', 'Calendar'].includes(label) ? x : title.x)) <= 1);
+            const sidebar = page.locator('#workspace > aside');
+            const leftEdge = await sidebar.isVisible() ? await sidebar.boundingBox() : null;
+            assert.ok(Math.abs(x - (leftEdge ? leftEdge.x + leftEdge.width : 0)) <= 1);
+            const header = page.getByRole('banner');
+            await expect(header).toHaveCSS('background-color', 'rgb(23, 36, 59)');
+            const bar = await header.boundingBox();
+            assert.equal(bar.y, 0);
+            assert.equal(bar.width, width);
+            assert.ok(Math.abs(y - (bar.y + bar.height)) <= 1);
+            assert.ok(Math.abs(x + sectionWidth - (bar.x + bar.width)) <= 1);
+            workspaceInsets.push([x, y]);
+            if (label === 'Projects') {
+                const toolbar = await section.boundingBox();
+                const gap = contentBox.y - toolbar.y - toolbar.height;
+                assert.equal(gap, 8);
+                assert.ok(Math.abs(contentBox.x - x - gap) <= 1);
+                assert.ok(Math.abs(width - contentBox.x - contentBox.width - gap) <= 1);
+            }
+            if (label === 'Timesheets') {
+                assert.ok((await section.boundingBox()).height < (width === 320 ? 108 : 65));
+                await expect(page.getByRole('group', { name: 'Logged time by day' })).toBeHidden();
+                await expect(page.getByLabel('From', { exact: true })).toBeHidden();
+                await expect(page.getByLabel('Search entries')).toBeHidden();
+                assert.ok(contentBox.y < bar.height + (width === 320 ? 130 : 90));
+            }
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            assert.equal(await page.evaluate(() => document.documentElement.scrollHeight), 850);
+            const surface = {
+                Board: '#board .column:visible',
+                Timesheets: '#time-entries .time-day',
+                Calendar: '#time-calendar-viewport',
+                Projects: '#project-directory-panel'
+            };
+            const card = page.locator(surface[label]).first();
+            if (['Board', 'Calendar'].includes(label)) await expect(card).toHaveCSS('box-shadow', 'none');
+            else await expect(card).toHaveCSS('box-shadow', /rgba/);
+            if (width === 1440 && label === 'Board') {
+                const ticket = await page.locator('#board .ticket').first().boundingBox();
+                assert.ok(ticket.height <= 82);
+            }
+            if (width === 1440 && label === 'Timesheets') {
+                const entry = await page.locator('#time-entries .time-entry').first().boundingBox();
+                assert.ok(entry.height <= 56);
+            }
+            if (label === 'Projects') {
+                const row = page.locator('#project-directory .project-directory-item').first();
+                await expect(row).toHaveCSS('min-height', width === 1440 ? '34px' : '44px');
+            }
+            await capture(page, `compact-${label.toLowerCase()}-${width}`);
+            if (label === 'Calendar') {
+                const toolbar = await section.boundingBox();
+                assert.ok(Math.abs(contentBox.y - toolbar.y - toolbar.height) <= 1);
+                assert.ok(Math.abs(contentBox.x + contentBox.width - width) <= 1);
+                assert.ok(Math.abs(contentBox.y + contentBox.height - 850) <= 1);
+            }
+            if (label === 'Board') continue;
+            const scrollPane = label === 'Calendar' ? page.locator('#time-calendar-viewport')
+                : label === 'Projects' && width > 800 ? page.locator('#project-directory-panel') : workspaceContent;
+            const moved = await scrollPane.evaluate(node => {
+                const before = node.scrollTop;
+                node.scrollTop = before ? 0 : node.scrollHeight;
+                return node.scrollTop !== before;
+            });
+            assert.equal(moved, true, `${label} should scroll at ${width}px`);
+            assert.equal(await page.evaluate(() => window.scrollY), 0);
+            const pinned = await section.boundingBox();
+            assert.ok(Math.abs(pinned.y - bar.height) <= 1);
+            const actionVisible = await button.evaluate(node => {
+                const rect = node.getBoundingClientRect();
+                return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+            });
+            assert.equal(actionVisible, true);
+        }
+        assert.ok(workspaceInsets.every(([x, y]) =>
+            Math.abs(x - workspaceInsets[0][0]) <= 1 && Math.abs(y - workspaceInsets[0][1]) <= 1));
+    }
+});
+
+test('searches and manages projects from one panel at a time on mobile', async t => {
+    const { page, state } = await workspace(t, { context: { viewport: { width: 320, height: 800 } } });
+    await chooseWorkspace(page, '#manage-projects');
+    const directory = page.getByRole('region', { name: 'All projects' });
+    const search = directory.getByRole('searchbox', { name: 'Search projects' });
+    await expect(directory).toBeVisible();
+    await expect(page.locator('#project-details')).toBeHidden();
+    await search.fill('unmatched');
+    await expect(directory.getByText('No projects match your search.')).toBeVisible();
+    await directory.getByRole('button', { name: 'Clear project search' }).click();
+    await expect(search).toBeFocused();
+    await search.fill('work');
+    await expect(projectRow(page, otherProjectId)).toHaveCount(0);
+    await capture(page, 'projects-search-mobile');
+
+    await projectRow(page, projectId).click();
+    await expect(directory).toBeHidden();
+    await expect(page.getByRole('heading', { name: 'Workboard', exact: true })).toBeFocused();
+    const name = page.getByLabel('Project name', { exact: true });
+    const prefix = page.getByLabel('Ticket URL prefix');
+    await name.fill('Unsaved project name');
+    await prefix.fill('https://jira.example/browse/');
+    await page.getByRole('button', { name: 'Refresh projects' }).click();
+    await expect(page.getByText('Projects refreshed.')).toBeVisible();
+    await expect(name).toHaveValue('Unsaved project name');
+    await expect(prefix).toHaveValue('https://jira.example/browse/');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await capture(page, 'projects-detail-mobile');
+
+    await page.getByRole('button', { name: 'View calendar' }).click();
+    await expect(page).toHaveURL(/#calendar$/);
+    await page.getByRole('button', { name: /^Calendar options/ }).click();
+    await expect(page.getByRole('combobox', { name: 'Project: Workboard' })).toBeVisible();
+    await page.getByRole('button', { name: /^Calendar options/ }).click();
+    await chooseWorkspace(page, '#manage-projects');
+    await page.getByRole('button', { name: 'Back to projects' }).click();
+    await expect(projectRow(page, projectId)).toBeFocused();
+    await expect(search).toHaveValue('work');
+    await page.locator('.projects-context').getByRole('button', { name: 'New project', exact: true }).click();
+    await expect(name).toBeFocused();
+    await expect(name).toHaveValue('');
+    await expect(directory).toBeHidden();
+    await page.getByRole('button', { name: 'Back to projects' }).click();
+    await expect(page.locator('.projects-context').getByRole('button', { name: 'New project', exact: true })).toBeFocused();
+    await expect(directory).toBeVisible();
+    assert.deepEqual(state.writes, []);
 });

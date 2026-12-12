@@ -47,6 +47,8 @@ abstract class AuthenticatedApiTest {
     void removeAccount() {
         if (userId == null) return;
         QuarkusTransaction.requiringNew().run(() -> {
+            authEntityManager.createQuery("DELETE FROM TimeEntry e WHERE e.owner.id = :id")
+                    .setParameter("id", userId).executeUpdate();
             authEntityManager.createQuery("DELETE FROM Ticket t WHERE t.owner.id = :id")
                     .setParameter("id", userId).executeUpdate();
             authEntityManager.createQuery("DELETE FROM Project p WHERE p.owner.id = :id")

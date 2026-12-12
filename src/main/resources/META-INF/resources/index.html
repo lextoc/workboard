@@ -6,119 +6,566 @@
     <meta name="color-scheme" content="light">
     <title>Workboard</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=no-projects-banner-2">
-    <script src="picker.js" defer></script>
-    <script src="app.js" defer></script>
+    <link rel="stylesheet" href="styles.css?v=type-scale">
+    <link rel="stylesheet" href="calendar.css?v=type-scale">
+    <link rel="stylesheet" href="statistics.css?v=type-scale">
+    <script src="icons.js?v=7" defer></script>
+    <script src="picker.js?v=viewport-panes" defer></script>
+    <script src="date-picker.js?v=date-years" defer></script>
+    <script src="ticket-links.js?v=event-links" defer></script>
+    <script src="calendar.js?v=log-time-icon" defer></script>
+    <script src="timesheet-export.js?v=entry-ticket-number" defer></script>
+    <script src="timesheets.js?v=export-page" defer></script>
+    <script src="command-palette.js?v=2" defer></script>
+    <script src="statistics.js?v=1" defer></script>
+    <script src="app.js?v=lane-create-dialog" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#board" hidden>Skip to board</a>
+<header id="workspace-header" class="workspace-header">
+    <div class="workspace-header-start">
+        <button id="open-workspace-drawer" type="button" class="quiet" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="workspace-drawer" aria-expanded="false" title="Open navigation" hidden><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#menu"></use></svg></button>
+        <a class="brand" href="./" aria-label="Workboard home"><img src="favicon.svg" alt="" width="34" height="34"><span>Workboard</span></a>
+    </div>
+    <button id="open-command-palette" class="quiet palette-search-frame" type="button" aria-label="Search Workboard" aria-haspopup="dialog" aria-controls="command-palette" aria-keyshortcuts="Meta+K" hidden>
+        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#search"></use></svg>
+        <span>Search Workboard</span><kbd aria-hidden="true">⌘ K</kbd>
+    </button>
+    <div id="workspace-account" class="workspace-account" hidden>
+        <button id="account-trigger" type="button" class="quiet" aria-label="Account menu" aria-controls="account-menu" aria-expanded="false" title="Account menu">
+            <span id="account-avatar" aria-hidden="true"></span><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#chevron-down"></use></svg>
+        </button>
+        <div id="account-menu" popover="auto" role="group" aria-label="Account">
+            <p id="account-email"></p>
+            <p id="account-feedback" class="hint" role="status" hidden></p>
+            <button id="logout" type="button" class="quiet" autofocus><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#logout"></use></svg> Log out</button>
+        </div>
+    </div>
+</header>
 <main>
-    <header>
-        <a class="brand" href="./" aria-label="Workboard home">Workboard</a>
-        <div class="header-actions" hidden><span id="account-email" class="account-email"></span><button id="logout" type="button" class="quiet">Log out</button><button id="manage-projects" type="button" class="quiet">Projects</button><button id="refresh" type="button" class="quiet icon-button" aria-label="Refresh board" title="Refresh board"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.6-1L20 9M4 15l2.3 3A7 7 0 0 0 18 17"/></svg></button></div>
-    </header>
     <section id="auth-panel" class="auth-panel" aria-labelledby="auth-title">
         <h1 id="auth-title">Log in to Workboard</h1>
-        <p id="auth-description" class="hint">Your tickets and projects, in one place.</p>
+        <p id="auth-description" class="hint">Access your board, projects, and timesheets.</p>
         <p id="auth-feedback" role="status" aria-live="polite">Checking your session…</p>
         <button id="retry-session" type="button" class="secondary" hidden>Try again</button>
-        <form id="auth-form" hidden>
+        <form id="auth-form" novalidate hidden>
             <label for="auth-email">Email</label>
             <input id="auth-email" name="email" type="email" autocomplete="username" maxlength="254" required>
             <label for="auth-password">Password</label>
-            <input id="auth-password" name="password" type="password" autocomplete="current-password" maxlength="128" required aria-describedby="auth-password-help">
+            <div class="password-field">
+                <input id="auth-password" name="password" type="password" autocomplete="current-password" maxlength="128" required aria-describedby="auth-password-help">
+                <button id="toggle-password" class="quiet" type="button" aria-controls="auth-password" aria-label="Show password" aria-pressed="false">Show</button>
+            </div>
             <p id="auth-password-help" class="hint" hidden>Use 15–128 characters. Email verification is not required.</p>
             <button id="auth-submit" type="submit">Log in</button>
             <button id="auth-switch" type="button" class="quiet">Create an account</button>
         </form>
     </section>
     <div id="workspace" hidden>
-    <h1 class="sr-only">Tickets</h1>
-    <p id="feedback" role="status" aria-live="polite">Loading tickets…</p>
-    <section class="project-toolbar" aria-label="Project workspace">
-        <div class="search-field" role="search" aria-label="Search board">
-            <label for="ticket-search" class="sr-only">Search tickets</label>
-            <div class="search-input">
-                <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
-                <input id="ticket-search" type="search" placeholder="Search tickets…" autocomplete="off" spellcheck="false" aria-keyshortcuts="/ Meta+k Control+k" aria-describedby="search-help">
-                <span id="search-count" aria-hidden="true" hidden></span>
-                <button id="clear-search" type="button" class="quiet icon-button" aria-label="Clear search" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6"/></svg></button>
-                <kbd id="search-shortcut" aria-hidden="true">⌘ K</kbd>
+    <aside id="workspace-rail" class="workspace-rail">
+        <div class="rail-heading">
+            <span>Workspace</span>
+            <button id="close-workspace-drawer" type="button" class="quiet icon-button" aria-label="Close navigation" autofocus><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#close"></use></svg></button>
+        </div>
+        <div class="rail-content">
+            <nav class="workspace-nav" aria-label="Workspace">
+                <button id="show-board" class="quiet" type="button" aria-pressed="true" aria-controls="board-view"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#board"></use></svg>Board</button>
+                <button id="show-timesheets" class="quiet" type="button" aria-pressed="false" aria-controls="timesheets-view"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#time"></use></svg>Timesheets</button>
+                <button id="show-calendar" class="quiet" type="button" aria-pressed="false" aria-controls="timesheets-view"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#calendar"></use></svg>Calendar</button>
+                <button id="show-statistics" class="quiet" type="button" aria-pressed="false" aria-controls="statistics-view"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=6#chart"></use></svg>Statistics</button>
+                <button id="show-export" class="quiet" type="button" aria-label="Open Export page" aria-pressed="false" aria-controls="export-view"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#download"></use></svg>Export</button>
+                <button id="manage-projects" class="quiet" type="button" aria-pressed="false" aria-controls="projects-view"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#folder"></use></svg>Projects</button>
+            </nav>
+            <details class="rail-projects" aria-labelledby="rail-projects-label" open>
+                <summary id="rail-projects-label">Projects<svg class="ui-icon disclosure-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#chevron-right"></use></svg></summary>
+                <div id="project-shortcuts"></div>
+            </details>
+        </div>
+    </aside>
+    <dialog id="workspace-drawer" aria-label="Workspace navigation"></dialog>
+    <div id="board-view">
+    <div class="context-bar board-context">
+        <h1 id="board-heading" tabindex="-1">Board</h1>
+        <div class="page-actions">
+            <span data-refresh-slot="board"><button id="refresh" type="button" class="secondary icon-button" aria-label="Refresh board" title="Refresh board"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#refresh"></use></svg></button></span>
+            <button type="button" id="new-board-ticket" class="create-action" aria-haspopup="dialog" aria-controls="new-ticket-dialog"><svg class="ui-icon action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#add"></use></svg> New ticket</button>
+            <button id="new-mobile-ticket" class="create-action" type="button" aria-label="New ticket in To do" aria-haspopup="dialog" aria-controls="new-ticket-dialog"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#add"></use></svg></button>
+        </div>
+        <div class="project-toolbar context-tools" role="group" aria-label="Board filters">
+            <div class="search-field" role="search" aria-label="Search board">
+                <label for="ticket-search" class="sr-only">Search tickets</label>
+                <div class="search-input">
+                    <svg class="ui-icon search-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#search"></use></svg>
+                    <input id="ticket-search" type="search" placeholder="Search tickets…" autocomplete="off" spellcheck="false" aria-keyshortcuts="/" aria-describedby="search-help">
+                    <span id="search-count" aria-hidden="true" hidden></span>
+                    <button id="clear-search" type="button" class="quiet icon-button" aria-label="Clear search" hidden><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#close"></use></svg></button>
+                    <kbd id="search-shortcut" aria-hidden="true">/</kbd>
+                </div>
+                <p id="search-help" class="sr-only">Search titles, projects, blocking reasons, or ticket IDs. All words must match. Enter focuses the first result. Escape clears search.</p>
             </div>
-            <p id="search-help" class="sr-only">Search titles, projects, blocking reasons, or ticket IDs. All words must match. Enter focuses the first result. Escape clears search.</p>
+            <button type="button" class="secondary" id="board-filters-button" popovertarget="board-filters" aria-controls="board-filters" aria-expanded="false">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#filter"></use></svg> Filters
+            </button>
+            <div id="board-filter-controls" class="board-filter-controls">
+                <div class="project-filter-field">
+                    <label for="project-filter">Project filter</label>
+                    <project-picker id="project-filter"></project-picker>
+                </div>
+                <button id="blocked-filter" type="button" class="secondary filter-chip" aria-pressed="false">Blocked only</button>
+                <button id="clear-filters" type="button" class="quiet" hidden>Reset filters</button>
+            </div>
         </div>
-        <div class="project-filter-field">
-            <label for="project-filter" class="sr-only">Project filter</label>
-            <project-picker id="project-filter"></project-picker>
+    </div>
+    <div id="board-filters" class="workspace-popover" popover="auto" role="group" aria-label="Board filters"></div>
+    <p id="feedback" role="status" aria-live="polite">Loading tickets…</p>
+    <p id="project-notice" class="hint project-notice" role="status" hidden></p>
+    <p id="board-filter-status" class="sr-only" role="status"></p>
+    <div id="board-status-nav">
+        <div class="board-status-options" role="group" aria-label="Board status">
+            <button type="button" class="quiet" data-lane="TODO" aria-pressed="true" aria-controls="todo-column">To do <span>0</span></button>
+            <button type="button" class="quiet" data-lane="DOING" aria-pressed="false" aria-controls="doing-column">In progress <span>0</span></button>
+            <button type="button" class="quiet" data-lane="DONE" aria-pressed="false" aria-controls="done-column">Done <span>0</span></button>
         </div>
-        <button id="blocked-filter" type="button" class="secondary filter-chip" aria-pressed="false">Blocked only</button>
-        <p id="project-notice" class="hint project-notice" role="status" hidden></p>
-    </section>
-    <div class="board-caption"><p id="project-summary" class="hint" role="status" aria-live="polite" aria-atomic="true"></p><button id="clear-filters" type="button" class="quiet" hidden>Reset filters</button></div>
-    <div class="board" id="board" tabindex="-1">
-        <section class="column" data-status="TODO" aria-labelledby="todo-heading">
-            <h2 id="todo-heading">To do <span class="count">0</span></h2>
-            <div class="cards"></div>
-            <form class="create-form" aria-label="Add a TODO ticket">
-                <label class="sr-only" for="todo-title">New TODO ticket title</label>
-                <div class="create-controls">
-                    <input id="todo-title" name="title" type="text" autocomplete="off" placeholder="Add a ticket…" aria-describedby="todo-create-error">
-                    <button type="submit" class="secondary" aria-label="Add a TODO ticket"><span>Add</span></button>
-                </div>
-                <p id="todo-create-error" class="create-error" role="alert" hidden></p>
-            </form>
+    </div>
+    <div class="board" id="board" data-active-lane="TODO" tabindex="-1">
+        <section class="column" id="todo-column" data-status="TODO" aria-labelledby="todo-heading">
+            <h2 id="todo-heading"><span class="lane-indicator" aria-hidden="true"></span>To do <span class="count">0</span></h2>
+            <div class="cards" role="region" aria-label="To do tickets" tabindex="0"></div>
+            <button type="button" class="lane-create" aria-label="Add a ticket to To do" aria-haspopup="dialog" aria-controls="new-ticket-dialog"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#add"></use></svg> Add a ticket</button>
         </section>
-        <section class="column" data-status="DOING" aria-labelledby="doing-heading">
-            <h2 id="doing-heading">In progress <span class="count">0</span></h2>
-            <div class="cards"></div>
-            <form class="create-form" aria-label="Add a DOING ticket">
-                <label class="sr-only" for="doing-title">New DOING ticket title</label>
-                <div class="create-controls">
-                    <input id="doing-title" name="title" type="text" autocomplete="off" placeholder="Add a ticket…" aria-describedby="doing-create-error">
-                    <button type="submit" class="secondary" aria-label="Add a DOING ticket"><span>Add</span></button>
-                </div>
-                <p id="doing-create-error" class="create-error" role="alert" hidden></p>
-            </form>
+        <section class="column" id="doing-column" data-status="DOING" aria-labelledby="doing-heading">
+            <h2 id="doing-heading"><span class="lane-indicator" aria-hidden="true"></span>In progress <span class="count">0</span></h2>
+            <div class="cards" role="region" aria-label="In progress tickets" tabindex="0"></div>
+            <button type="button" class="lane-create" aria-label="Add a ticket to In progress" aria-haspopup="dialog" aria-controls="new-ticket-dialog"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#add"></use></svg> Add a ticket</button>
         </section>
-        <section class="column" data-status="DONE" aria-labelledby="done-heading">
-            <h2 id="done-heading">Done <span class="column-window">Last 24h</span><span class="count">0</span></h2>
-            <div class="cards"></div>
-            <form class="create-form" aria-label="Add a DONE ticket">
-                <label class="sr-only" for="done-title">New DONE ticket title</label>
-                <div class="create-controls">
-                    <input id="done-title" name="title" type="text" autocomplete="off" placeholder="Add a ticket…" aria-describedby="done-create-error">
-                    <button type="submit" class="secondary" aria-label="Add a DONE ticket"><span>Add</span></button>
-                </div>
-                <p id="done-create-error" class="create-error" role="alert" hidden></p>
-            </form>
+        <section class="column" id="done-column" data-status="DONE" aria-labelledby="done-heading">
+            <h2 id="done-heading"><span class="lane-indicator" aria-hidden="true"></span>Done <span class="column-window">Last 24h</span><span class="count">0</span></h2>
+            <div class="cards" role="region" aria-label="Done tickets" tabindex="0"></div>
+            <button type="button" class="lane-create" aria-label="Add a ticket to Done" aria-haspopup="dialog" aria-controls="new-ticket-dialog"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#add"></use></svg> Add a ticket</button>
         </section>
     </div>
-    <details class="board-help"><summary>Shortcuts</summary><p>Click a ticket to edit. Enter adds a line; Ctrl/⌘ + Enter saves; Escape cancels. Use the arrow buttons on each ticket to move it between columns. Open ⋯ for project assignment, blocking and deletion. Press / outside a text field to search.</p><p>Done shows tickets completed within the last day. Refresh loads the latest server state.</p></details>
+    </div>
+    <section id="timesheets-view" class="timesheets-view" aria-labelledby="timesheets-heading" tabindex="-1" hidden>
+        <div class="context-bar timesheets-toolbar" role="group" aria-label="Timesheets toolbar">
+            <h1 id="timesheets-heading" tabindex="-1">Timesheets</h1>
+            <div class="page-actions timesheets-actions">
+                <button id="timesheets-options-button" class="secondary" type="button" popovertarget="timesheets-options" aria-controls="timesheets-options" aria-expanded="false" aria-label="Timesheets options" title="Timesheets options">
+                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#filter"></use></svg>
+                    <span aria-hidden="true">Options</span>
+                </button>
+                <button type="button" id="new-time-entry" class="create-action" aria-label="New entry" title="New entry"><svg class="ui-icon action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#log-time"></use></svg> <span>New entry</span></button>
+            </div>
+            <div class="context-tools time-context-tools">
+                <div class="period-controls" role="group" aria-label="Date navigation">
+                    <button type="button" id="previous-time-range" class="secondary icon-button" aria-label="Previous period"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#chevron-left"></use></svg></button>
+                    <h2 id="time-range-heading"><button id="timesheets-range-button" class="quiet" type="button" popovertarget="timesheets-range" aria-controls="timesheets-range" aria-expanded="false" aria-labelledby="time-range-instruction time-range-label">
+                        <span id="time-range-instruction" class="sr-only">Choose date range</span><span id="time-range-label"></span><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#chevron-down"></use></svg>
+                    </button></h2>
+                    <button type="button" id="next-time-range" class="secondary icon-button" aria-label="Next period"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#chevron-right"></use></svg></button>
+                </div>
+                <div id="timesheets-metrics"></div>
+            </div>
+        </div>
+        <div id="calendar-toolbar" class="context-bar calendar-toolbar" role="group" aria-label="Calendar toolbar" hidden>
+            <div class="page-actions">
+                <button type="button" id="calendar-options-button" class="secondary" popovertarget="calendar-options" aria-controls="calendar-options" aria-expanded="false" aria-label="Calendar options" title="Calendar options">
+                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#filter"></use></svg>
+                    <span id="calendar-mode-label" aria-hidden="true"></span>
+                </button>
+                <span id="calendar-new-entry"></span>
+            </div>
+            <div class="context-tools calendar-period-tools">
+                <div id="calendar-period-navigation" class="period-controls" role="group" aria-label="Calendar date navigation">
+                    <span id="calendar-period-label"></span>
+                </div>
+            </div>
+        </div>
+        <output id="time-range-summary" class="sr-only" aria-live="polite"></output>
+        <div id="timesheets-range" class="workspace-popover" popover="auto" role="group" aria-label="Date range">
+            <div id="timesheets-date-shortcuts" class="calendar-options-group">
+                <button type="button" id="current-time-day" class="secondary">Today</button>
+                <button type="button" id="current-time-week" class="secondary">This week</button>
+                <button id="back-to-time-range" class="quiet" type="button" hidden>Back to previous range</button>
+            </div>
+            <form id="time-range-form" novalidate>
+                <div><label for="time-from">From</label><date-picker><input id="time-from" placeholder="YYYY-MM-DD" autocomplete="off" required></date-picker></div>
+                <div><label for="time-through">Through</label><date-picker><input id="time-through" placeholder="YYYY-MM-DD" autocomplete="off" required></date-picker></div>
+                <button type="submit" class="secondary">Apply dates</button>
+            </form>
+            <p id="time-range-error" class="time-feedback" role="status"></p>
+            <div class="time-period-metrics" aria-hidden="true">
+                <div><span id="time-range-duration">—</span><small>Logged time</small></div>
+                <div><span id="time-range-count">—</span><small>Entries</small></div>
+            </div>
+            <div id="time-days-overview" class="time-days-overview" role="group" aria-label="Logged time by day" hidden></div>
+        </div>
+        <div id="timesheets-options" class="workspace-popover" popover="auto" role="group" aria-label="Timesheets options">
+            <div id="timesheets-filter-fields" class="calendar-options-group">
+                <div id="time-project-filter-field" class="time-project-filter">
+                    <label for="time-project-filter">Project</label><project-picker id="time-project-filter"></project-picker>
+                </div>
+                <div class="time-calendar-search" id="time-calendar-search-field">
+                    <label for="time-calendar-search">Search entries</label>
+                    <div class="time-search-control">
+                        <input id="time-calendar-search" type="search" autocomplete="off" placeholder="Activity or ticket">
+                        <button id="clear-time-search" class="quiet" type="button" aria-label="Clear entry search" hidden><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#close"></use></svg></button>
+                    </div>
+                </div>
+            </div>
+            <div id="timesheets-utilities" class="calendar-options-group">
+                <span data-refresh-slot="timesheets"></span>
+                <button type="button" id="open-time-export" aria-label="Export" title="Export" class="secondary" aria-haspopup="dialog" aria-controls="time-export"><svg class="ui-icon action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#download"></use></svg> <span>Export</span></button>
+            </div>
+        </div>
+        <div id="calendar-options" class="workspace-popover" popover="auto" role="group" aria-label="Calendar options">
+            <div class="calendar-options-group">
+                <div class="calendar-switch" role="group" aria-label="Calendar period">
+                    <button type="button" class="quiet" data-calendar-mode="day" aria-pressed="false">Day</button>
+                    <button type="button" class="quiet" data-calendar-mode="week" aria-pressed="true">Week</button>
+                    <button type="button" class="quiet" data-calendar-mode="month" aria-pressed="false">Month</button>
+                </div>
+                <div class="calendar-date-field"><label for="time-calendar-date">Go to date</label><date-picker><input id="time-calendar-date" placeholder="YYYY-MM-DD" autocomplete="off"></date-picker></div>
+            </div>
+            <div id="phone-day-layout" class="calendar-switch" hidden role="group" aria-label="Day layout">
+                <button id="phone-show-schedule" class="quiet" type="button" aria-pressed="true" aria-controls="phone-day-entries">Schedule</button>
+                <button id="phone-show-timeline" class="quiet" type="button" aria-pressed="false" aria-controls="time-calendar-viewport">Timeline</button>
+            </div>
+            <div id="calendar-date-shortcuts" class="calendar-options-group"></div>
+            <div id="calendar-filter-fields" class="calendar-options-group"></div>
+            <div id="calendar-actions" class="calendar-options-group">
+                <span data-refresh-slot="calendar"></span>
+            </div>
+            <details class="calendar-help">
+                <summary><svg class="ui-icon disclosure-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#chevron-right"></use></svg> Calendar controls</summary>
+                <p id="time-calendar-help" class="hint">Select a time range to log work. Drag entries to move them, or drag an edge to resize. On touch, press and hold. Press N to add an entry, T for today, or use the arrow keys to change periods.</p>
+            </details>
+        </div>
+        <p id="time-filter-feedback" class="time-feedback" role="status" hidden></p>
+        <p id="timesheets-feedback" class="time-feedback" role="status" aria-live="polite"></p>
+        <div id="time-entries" class="time-entries" aria-label="Time entries" tabindex="0"></div>
+        <section id="time-calendar" aria-label="Time entry calendar" tabindex="-1" hidden>
+            <div id="phone-day-planner" class="phone-day-planner" hidden>
+                <div id="phone-calendar-week" class="phone-calendar-week" role="group" aria-label="Days of the week"></div>
+                <div id="phone-day-entries" aria-label="Scheduled entries"></div>
+            </div>
+            <div id="time-calendar-viewport" class="calendar-viewport" tabindex="0" aria-label="Calendar grid" aria-describedby="time-calendar-help"></div>
+        </section>
+    </section>
+    <section id="projects-view" tabindex="-1" aria-labelledby="projects-heading" hidden>
+        <div class="context-bar projects-context">
+            <h1 id="projects-heading" tabindex="-1">Projects</h1>
+            <div class="page-actions">
+                <span data-refresh-slot="projects"></span>
+                <button id="start-new-project" class="create-action" type="button"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#add"></use></svg> New project</button>
+            </div>
+        </div>
+        <p id="project-feedback" class="project-feedback" role="status" aria-live="polite"></p>
+        <div id="projects-layout" class="projects-layout" tabindex="-1">
+            <section id="project-directory-panel" class="projects-panel" aria-labelledby="project-directory-heading">
+                <h2 id="project-directory-heading">All projects</h2>
+                <div id="project-directory-search" class="search-input" role="search" aria-label="Project directory" hidden>
+                    <svg class="ui-icon search-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#search"></use></svg>
+                    <label class="sr-only" for="search-projects">Search projects</label>
+                    <input type="search" id="search-projects" autocomplete="off" placeholder="Search projects" aria-controls="project-directory">
+                    <button id="clear-project-search" class="quiet icon-button" type="button" aria-label="Clear project search" hidden><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#close"></use></svg></button>
+                </div>
+                <p id="project-directory-empty" class="hint" role="status" hidden></p>
+                <ul id="project-directory" class="project-directory"></ul>
+            </section>
+            <div id="project-selection-empty" class="projects-panel project-selection-empty">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#folder"></use></svg>
+                <p class="hint">Select a project to open its workspace or edit its settings.</p>
+            </div>
+            <section id="project-details" class="projects-panel project-details" aria-labelledby="project-detail-heading" hidden>
+                <div class="project-detail-top">
+                    <button id="back-to-projects" class="quiet" type="button"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#chevron-left"></use></svg> Back to projects</button>
+                </div>
+                <div class="project-detail-header">
+                    <h2 id="project-detail-heading" tabindex="-1"></h2>
+                    <p id="managed-project-count" class="hint" hidden></p>
+                </div>
+                <div id="project-overview" class="project-overview" aria-label="Open project in workspace" role="group" hidden>
+                    <button id="open-project-board" type="button" class="secondary"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#board"></use></svg> Open board</button>
+                    <button id="open-project-time" type="button" class="secondary"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#time"></use></svg> View timesheets</button>
+                    <button id="open-project-calendar" type="button" class="secondary"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#calendar"></use></svg> View calendar</button>
+                </div>
+                <form id="project-form" class="project-settings" novalidate>
+                    <label for="project-name">Project name</label>
+                    <div class="project-name-controls">
+                        <input id="project-name" name="name" type="text" autocomplete="off" placeholder="e.g. Website launch">
+                        <button id="save-project" class="create-action" type="submit">Create project</button>
+                    </div>
+                </form>
+                <form id="project-ticket-links" class="project-settings" novalidate hidden>
+                    <h3>Ticket links</h3>
+                    <label for="project-ticket-url-prefix">Ticket URL prefix</label>
+                    <input id="project-ticket-url-prefix" type="url" autocomplete="off" maxlength="2000"
+                           placeholder="https://your-team.atlassian.net/browse/" aria-describedby="project-ticket-url-hint project-ticket-url-feedback">
+                    <p class="hint" id="project-ticket-url-hint">Workboard appends the ticket number to this address. The prefix is saved for your account in this browser.</p>
+                    <button class="secondary" type="submit">Save ticket links</button>
+                    <p class="project-feedback" id="project-ticket-url-feedback" role="status"></p>
+                </form>
+                <div id="project-delete-settings" class="project-settings" hidden>
+                    <button id="delete-project" type="button" class="quiet danger" aria-describedby="project-delete-note" hidden>Delete project</button>
+                    <p id="project-delete-note" class="hint" hidden>Unassign this project’s tickets before deleting it.</p>
+                </div>
+            </section>
+        </div>
+    </section>
+    <section id="statistics-view" aria-labelledby="statistics-heading" hidden>
+        <div class="context-bar statistics-context">
+            <h1 id="statistics-heading" tabindex="-1">Statistics</h1>
+            <div class="page-actions"><span data-refresh-slot="statistics"></span></div>
+            <div class="context-tools statistics-filters">
+                <label for="statistics-period" class="sr-only">Period</label><project-picker id="statistics-period"></project-picker>
+                <label for="statistics-project" class="sr-only">Statistics project</label><project-picker id="statistics-project"></project-picker>
+            </div>
+        </div>
+        <div id="statistics-content" tabindex="-1">
+            <p id="statistics-status" class="time-feedback" role="status"></p>
+            <div id="statistics-report" hidden>
+                <div class="statistics-summary">
+                    <p id="statistics-dates" class="statistics-dates"></p>
+                    <dl id="statistics-metrics"></dl>
+                </div>
+                <div class="statistics-charts">
+                    <section class="statistics-card statistics-trend-card" aria-labelledby="statistics-trend-heading">
+                        <div class="statistics-card-heading">
+                            <h2 id="statistics-trend-heading">Logged time over time</h2>
+                            <p id="statistics-point-detail"></p>
+                        </div>
+                        <div id="statistics-trend"></div>
+                    </section>
+                    <div class="statistics-chart-column">
+                        <section class="statistics-card" aria-labelledby="statistics-projects-heading">
+                            <h2 id="statistics-projects-heading">Time by project</h2>
+                            <div id="statistics-projects"></div>
+                        </section>
+                        <section class="statistics-card" aria-labelledby="statistics-coverage-heading">
+                            <h2 id="statistics-coverage-heading">Ticket coverage</h2>
+                            <div id="statistics-coverage"></div>
+                        </section>
+                    </div>
+                    <div class="statistics-chart-column">
+                        <section class="statistics-card" aria-labelledby="statistics-weekdays-heading">
+                            <h2 id="statistics-weekdays-heading">Average time by weekday</h2>
+                            <p class="statistics-note">Includes days with no time logged.</p>
+                            <div id="statistics-weekdays"></div>
+                        </section>
+                        <section class="statistics-card" aria-labelledby="statistics-board-heading">
+                            <h2 id="statistics-board-heading">Board snapshot</h2>
+                            <p class="statistics-note">Current Board tickets. Done shows the last 24 hours.</p>
+                            <div id="statistics-board"></div>
+                        </section>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+    <section id="export-view" aria-labelledby="export-heading" hidden>
+        <div class="context-bar export-context">
+            <h1 id="export-heading" tabindex="-1">Export timesheets</h1>
+            <div class="page-actions"><span data-refresh-slot="export"></span></div>
+        </div>
+        <div id="export-content" tabindex="-1"></div>
+    </section>
     </div>
 </main>
-<dialog id="project-dialog" aria-labelledby="project-dialog-title">
+<dialog id="new-ticket-dialog" aria-labelledby="new-ticket-heading">
     <div class="dialog-heading">
-        <h2 id="project-dialog-title">Projects</h2>
-        <button id="close-projects" class="quiet icon-button dialog-close" type="button" aria-label="Close project management">×</button>
+        <h2 id="new-ticket-heading">New ticket</h2>
+        <button id="close-new-ticket" class="quiet icon-button dialog-close" type="button" aria-label="Close new ticket"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#close"></use></svg></button>
     </div>
-    <label for="managed-project">Project</label>
-    <project-picker id="managed-project"></project-picker>
-    <form id="project-form" novalidate>
-        <label for="project-name">Project name</label>
-        <input id="project-name" name="name" type="text" autocomplete="off" placeholder="e.g. Website launch">
-        <p id="project-delete-note" class="hint" hidden>Unassign this project’s tickets before deleting it.</p>
-        <div class="project-actions">
-            <button id="delete-project" type="button" class="quiet danger" hidden>Delete project</button>
-            <button id="save-project" type="submit">Create project</button>
+    <form id="new-ticket-form" novalidate>
+        <label for="new-ticket-title">Ticket title</label>
+        <textarea id="new-ticket-title" name="title" rows="2" autofocus></textarea>
+        <div class="time-fields">
+            <div><label for="new-ticket-status">Status</label><project-picker id="new-ticket-status"></project-picker></div>
+            <div><label for="new-ticket-project">Project</label><project-picker id="new-ticket-project"></project-picker></div>
+        </div>
+        <p id="new-ticket-feedback" class="time-feedback" role="status" aria-live="polite"></p>
+        <div class="dialog-actions">
+            <button type="button" id="cancel-new-ticket" class="secondary">Cancel</button>
+            <button type="submit" class="create-action">Create ticket</button>
         </div>
     </form>
-    <p id="project-feedback" class="project-feedback" role="status" aria-live="polite"></p>
+</dialog>
+<dialog id="command-palette" aria-labelledby="command-palette-heading">
+    <h2 id="command-palette-heading" class="sr-only">Command palette</h2>
+    <form id="command-palette-form" role="search">
+        <div class="palette-search-field palette-search-frame">
+            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#search"></use></svg>
+            <label for="command-palette-query" class="sr-only">Search Workboard</label>
+            <input id="command-palette-query" type="search" placeholder="Search pages, tickets, projects, and time entries…" autocomplete="off" spellcheck="false" autofocus>
+        </div>
+        <button id="close-command-palette" class="quiet icon-button" type="button" aria-label="Close command palette"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#close"></use></svg></button>
+    </form>
+    <div class="palette-body">
+        <div id="command-palette-results">
+            <section data-palette-group="pages" aria-labelledby="palette-pages" hidden><h3 id="palette-pages">Pages</h3><ul></ul></section>
+            <section data-palette-group="actions" aria-labelledby="palette-actions" hidden><h3 id="palette-actions">Actions</h3><ul></ul></section>
+            <section data-palette-group="projects" aria-labelledby="palette-projects" hidden><h3 id="palette-projects">Projects</h3><ul></ul></section>
+            <section data-palette-group="tickets" aria-labelledby="palette-tickets" hidden><h3 id="palette-tickets">Tickets</h3><ul></ul></section>
+            <section data-palette-group="entries" aria-labelledby="palette-entries" hidden><h3 id="palette-entries">Time entries</h3><ul></ul></section>
+        </div>
+        <p id="command-palette-feedback" class="time-feedback" role="status"></p>
+    </div>
+    <div class="palette-footer" aria-hidden="true"><span><kbd>↑</kbd> <kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Open</span><span><kbd>Esc</kbd> Close</span></div>
 </dialog>
 <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
     <h2 id="delete-title">Delete ticket?</h2>
     <p id="delete-description"></p>
-    <p class="hint">This can’t be undone.</p>
     <div class="dialog-actions"><button id="cancel-delete" type="button" class="secondary" autofocus>Cancel</button><button id="confirm-delete" type="button" class="destructive">Delete ticket</button></div>
+</dialog>
+<dialog id="time-export" aria-labelledby="time-export-heading">
+    <div class="dialog-heading">
+        <h2 id="time-export-heading">Export timesheets</h2>
+        <button id="close-time-export" class="quiet icon-button dialog-close" type="button" aria-label="Close timesheet export"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#close"></use></svg></button>
+    </div>
+    <div id="export-workbench">
+        <div class="export-setup">
+            <h2 class="export-page-heading">Export settings</h2>
+            <form id="time-export-form" novalidate>
+                <div><label for="time-export-from">First date</label><date-picker><input id="time-export-from" placeholder="YYYY-MM-DD" autocomplete="off" required></date-picker></div>
+                <div><label for="time-export-through">Last date</label><date-picker><input id="time-export-through" placeholder="YYYY-MM-DD" autocomplete="off" required></date-picker></div>
+                <div class="export-range-actions">
+                    <button id="time-export-today" class="secondary" type="button">Today</button>
+                    <button type="submit">Show entries</button>
+                </div>
+            </form>
+            <details class="export-options">
+                <summary><svg class="ui-icon disclosure-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#chevron-right"></use></svg> Projects, columns, and date format</summary>
+                <div class="export-option-grid">
+                    <fieldset>
+                        <legend>Projects</legend>
+                        <div class="export-project-actions">
+                            <button id="time-export-all" class="quiet" type="button">All projects</button>
+                            <button id="time-export-none" class="quiet" type="button">Clear selection</button>
+                        </div>
+                        <div id="time-export-projects" class="export-project-options"></div>
+                    </fieldset>
+                    <fieldset>
+                        <legend>Columns and order</legend>
+                        <div id="time-export-columns"></div>
+                    </fieldset>
+                    <div class="export-format-field">
+                        <label for="time-export-format">Date format</label>
+                        <project-picker id="time-export-format"></project-picker>
+                    </div>
+                </div>
+            </details>
+        </div>
+        <div class="export-results">
+            <h2 class="export-page-heading">CSV preview</h2>
+            <p id="time-export-status" class="time-feedback" role="status"></p>
+            <div class="export-preview" role="region" aria-label="Export preview" tabindex="0" hidden>
+                <table>
+                    <thead><tr id="time-export-headers"></tr></thead>
+                    <tbody id="time-export-rows"></tbody>
+                </table>
+            </div>
+            <details class="export-raw" hidden>
+                <summary><svg class="ui-icon disclosure-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#chevron-right"></use></svg> <span>Show CSV text</span></summary>
+                <label for="time-export-text" class="sr-only">Export text</label>
+                <textarea id="time-export-text" readonly spellcheck="false" rows="5"></textarea>
+            </details>
+            <div class="dialog-actions export-actions">
+                <button id="time-export-copy-table" class="secondary" type="button" disabled><svg class="ui-icon action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#copy"></use></svg> Copy table</button>
+                <button id="time-export-copy-csv" class="secondary" type="button" disabled><svg class="ui-icon action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#copy"></use></svg> Copy CSV</button>
+                <button id="time-export-download" type="button" disabled><svg class="ui-icon action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#download"></use></svg> Download CSV</button>
+            </div>
+        </div>
+    </div>
+</dialog>
+<dialog id="time-editor" class="time-dialog" aria-labelledby="time-editor-heading">
+    <div class="dialog-heading">
+        <div><h2 id="time-editor-heading" tabindex="-1">New time entry</h2><output id="entry-duration" aria-live="polite"></output></div>
+        <button id="close-time-editor" class="quiet icon-button dialog-close" type="button" aria-label="Close time entry editor"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#close"></use></svg></button>
+    </div>
+    <form id="time-entry-form" novalidate>
+        <div class="entry-form-body">
+            <label for="entry-title">Activity title</label>
+            <input id="entry-title" name="activityTitle" required maxlength="200" autocomplete="off">
+            <div class="time-fields">
+                <div class="entry-datetime">
+                    <label for="entry-start">Start date</label>
+                    <label for="entry-start-clock">Start time</label>
+                    <date-picker><input id="entry-start" placeholder="YYYY-MM-DD" autocomplete="off" required></date-picker>
+                    <input id="entry-start-clock" class="clock-input" placeholder="HH:MM" inputmode="numeric" autocomplete="off" required>
+                </div>
+                <div class="entry-datetime">
+                    <label for="entry-end">End date</label>
+                    <label for="entry-end-clock">End time</label>
+                    <date-picker><input id="entry-end" placeholder="YYYY-MM-DD" autocomplete="off" required></date-picker>
+                    <input id="entry-end-clock" class="clock-input" placeholder="HH:MM" inputmode="numeric" autocomplete="off" required>
+                </div>
+            </div>
+            <button id="time-copy-today" class="quiet" type="button" hidden>Move copy to today</button>
+            <div class="entry-duration-options" role="group" aria-label="Set entry duration">
+                <span>Duration</span>
+                <button type="button" class="quiet" data-entry-minutes="15" aria-pressed="false">15m</button>
+                <button type="button" class="quiet" data-entry-minutes="30" aria-pressed="false">30m</button>
+                <button type="button" class="quiet" data-entry-minutes="60" aria-pressed="false">1h</button>
+                <button type="button" class="quiet" data-entry-minutes="120" aria-pressed="false">2h</button>
+            </div>
+            <div class="time-fields">
+                <div><label for="entry-project">Project</label><project-picker id="entry-project" required></project-picker></div>
+                <div><label for="entry-link-mode">Link to ticket</label><project-picker id="entry-link-mode"></project-picker></div>
+            </div>
+            <div id="entry-existing" hidden>
+                <div id="entry-selected-ticket" class="entry-selected-ticket" hidden>
+                    <div><span>Linked ticket</span><strong id="entry-selected-ticket-title"></strong></div>
+                    <button id="change-entry-ticket" class="quiet" type="button">Change</button>
+                </div>
+                <div id="entry-ticket-chooser">
+                    <label for="entry-ticket-search">Find a ticket</label>
+                    <input id="entry-ticket-search" type="search" placeholder="Search title or number" autocomplete="off" aria-controls="entry-ticket-results" aria-describedby="entry-lookup-feedback">
+                    <ul id="entry-ticket-results" class="entry-ticket-results" aria-label="Matching tickets"></ul>
+                </div>
+                <p id="entry-lookup-feedback" class="hint" role="status"></p>
+            </div>
+            <div id="entry-numbered" hidden>
+                <label for="entry-number">Ticket number</label>
+                <input id="entry-number" name="externalTicketNumber" placeholder="e.g. ABC-123" autocomplete="off">
+                <p id="entry-number-link" class="hint" hidden></p>
+                <label for="entry-ticket-title">New ticket title <span class="hint">(optional)</span></label>
+                <input id="entry-ticket-title" name="newTicketTitle" maxlength="200" aria-describedby="entry-new-title-hint">
+                <p class="hint" id="entry-new-title-hint">If the ticket is new, its title defaults to the activity title.</p>
+            </div>
+            <details id="entry-description-details" class="entry-description-details">
+                <summary><svg class="ui-icon disclosure-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#chevron-right"></use></svg> Description <span class="hint">(optional)</span></summary>
+                <textarea id="entry-description" name="description" aria-label="Entry description" rows="2" maxlength="10000"></textarea>
+            </details>
+        </div>
+        <div class="entry-form-footer">
+            <p id="entry-feedback" class="time-feedback" role="status" aria-live="polite"></p>
+            <div class="dialog-actions">
+                <button id="duplicate-time-entry" class="quiet" type="button" hidden><svg class="ui-icon action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#copy"></use></svg> Duplicate</button>
+                <button id="delete-time-entry" class="quiet danger" type="button" hidden>Delete entry</button>
+                <button id="reload-time-entry" class="secondary" type="button" hidden>Reload saved entry</button>
+                <button type="button" id="cancel-time-entry" class="secondary">Cancel</button>
+                <button type="submit" id="save-time-entry" class="create-action">Save entry</button>
+            </div>
+        </div>
+    </form>
+</dialog>
+<dialog id="discard-time-entry" aria-labelledby="discard-time-heading" aria-describedby="discard-time-description">
+    <h2 id="discard-time-heading">Discard unsaved changes?</h2>
+    <p id="discard-time-description">Your changes to this time entry will be lost.</p>
+    <div class="dialog-actions">
+        <button id="keep-time-draft" class="secondary" type="button" autofocus>Keep editing</button>
+        <button id="confirm-discard-time" class="destructive" type="button">Discard changes</button>
+    </div>
+</dialog>
+<dialog id="ticket-time-history" class="time-dialog" aria-labelledby="ticket-time-heading">
+    <div class="dialog-heading">
+        <h2 id="ticket-time-heading">Time history</h2>
+        <button id="close-ticket-time" class="quiet icon-button dialog-close" type="button" aria-label="Close time history"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#close"></use></svg></button>
+    </div>
+    <p id="ticket-time-title" class="ticket-time-title"></p>
+    <p id="ticket-time-feedback" class="time-feedback" role="status" aria-live="polite"></p>
+    <div id="ticket-time-entries" class="time-entries"></div>
+    <div class="dialog-actions"><button type="button" id="back-to-command-palette" class="secondary" hidden>Back to results</button><button type="button" id="log-from-history" aria-label="Log time" hidden></button></div>
 </dialog>
 </body>
 </html>

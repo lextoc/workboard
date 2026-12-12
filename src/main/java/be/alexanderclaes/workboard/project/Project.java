@@ -39,6 +39,10 @@ public class Project {
     @JoinColumn(name = "owner_id", nullable = false, updatable = false)
     private AppUser owner;
 
+    public UUID getOwnerId() {
+        return owner == null ? null : owner.getId();
+    }
+
     public void assignOwner(AppUser owner) {
         if (this.owner != null) {
             throw new IllegalStateException("Owner is already assigned.");
