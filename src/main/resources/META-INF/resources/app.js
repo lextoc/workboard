@@ -651,9 +651,8 @@ async function runCard(id, action, focusTarget = '.ticket-title') {
     }
 }
 
-async function saveTicket(id, changes) {
-    const current = savedTickets.get(String(id));
-    await api(`/${id}`, {
+async function updateTicket(current, changes) {
+    return api('/' + encodeURIComponent(current.id), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -665,6 +664,11 @@ async function saveTicket(id, changes) {
             ...changes
         })
     });
+}
+
+async function saveTicket(id, changes) {
+    const current = savedTickets.get(String(id));
+    await updateTicket(current, changes);
     const ticket = normalizeTicket(await api(`/${id}`));
     editingTickets.delete(String(id));
     placeTicket(ticket);
@@ -1737,7 +1741,7 @@ logoutButton.addEventListener('click', async () => {
 });
 
 const timesheets = createTimesheets({
-    api, getTicketUrlPrefix, getBoardTicket: id => savedTickets.get(id),
+    api, updateTicket, getTicketUrlPrefix, getBoardTicket: id => savedTickets.get(id),
     getProjects: () => [...savedProjects.values()].sort((first, second) => first.name.localeCompare(second.name)),
     projectsAvailable: () => projectCatalogReady,
     onChange: () => {

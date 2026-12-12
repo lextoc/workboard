@@ -176,9 +176,10 @@ async function workspace(t, options = {}) {
                 state.tickets.push(ticket);
                 return reply({ ...ticket, project: state.projects.find(project => project.id === ticket.projectId) ?? null }, 201);
             }
-            const ticket = state.tickets.find(item => item.id === id);
+            const ticket = lookupTickets.find(item => item.id === id);
             if (method === 'PUT') {
                 if (options.rejectUpdate) return reply({ message: 'Assignment rejected.' }, 400);
+                if (!ticket) return reply({ message: 'Ticket not found.' }, 404);
                 const previousProject = ticket.projectId;
                 Object.assign(ticket, data);
                 if (options.ignoreAssignment) ticket.projectId = previousProject;
@@ -1269,7 +1270,8 @@ test('uses the full desktop workspace and opens older tickets through the comman
     await expect(logTime).toBeFocused();
     await result.click();
     const history = page.getByRole('dialog', { name: 'Time history' });
-    await expect(history.getByText('ARCH-123 · Archived migration')).toBeVisible();
+    await expect(history.getByRole('heading', { name: 'Archived migration' })).toBeVisible();
+    await expect(history.getByText('ARCH-123', { exact: true })).toBeVisible();
     await history.getByRole('button', { name: 'Back to results' }).click();
     await expect(result).toBeFocused();
     await finder.getByRole('button', { name: 'Close command palette' }).click();
@@ -1301,6 +1303,73 @@ test('uses the full desktop workspace and opens older tickets through the comman
     await page.keyboard.press('Enter');
     await expect(from).toHaveValue('2026-10-16');
     await expect(dateTrigger).toBeFocused();
+});
+
+test('renames an older Done ticket from Timesheets without changing its activity or project', async t => {
+    const historicalId = '00000000-0000-0000-0000-000000000033';
+    const { page, state } = await workspace(t, {
+        now: '2026-02-04T12:00:00Z',
+        context: { timezoneId: 'UTC' },
+        state: {
+            historicalTickets: [{ id: historicalId, title: 'Archived migration', status: 'DONE',
+                blocked: false, blockedNote: null, externalTicketNumber: 'ARCH-123', projectId }],
+            timeEntries: [{ id: 'migration-log', projectId, ticketId: historicalId,
+                activityTitle: 'Investigated the migration', startTime: '2026-02-03T09:00:00Z', endTime: '2026-02-03T10:00:00Z' }]
+        }
+    });
+    await chooseWorkspace(page, '#show-timesheets');
+    const openHistory = page.getByRole('button', { name: 'Ticket history for entry: Investigated the migration' });
+    await openHistory.click();
+    const history = page.getByRole('dialog', { name: 'Time history' });
+    await history.getByRole('button', { name: 'Edit ticket', exact: true }).click();
+    const title = history.getByRole('textbox', { name: 'Ticket title', exact: true });
+    await expect(title).toBeFocused();
+    await title.fill('Historical migration review');
+    await title.press('Control+Enter');
+    await expect(history.getByRole('heading', { name: 'Historical migration review' })).toBeVisible();
+    await expect(history.getByText('Ticket saved.')).toBeVisible();
+    assert.deepEqual(state.writes, [{ resource: 'tickets', id: historicalId, method: 'PUT',
+        data: { title: 'Historical migration review', status: 'DONE', blocked: false, blockedNote: null, projectId } }]);
+    await expect(history.getByText('Investigated the migration', { exact: true })).toBeVisible();
+    await history.getByRole('button', { name: 'Close time history' }).click();
+    await expect(openHistory).toBeFocused();
+    await page.getByRole('button', { name: 'Search Workboard', exact: true }).click();
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    await palette.getByLabel('Search Workboard').fill('ARCH-123');
+    await expect(palette.getByRole('button', { name: 'Historical migration review, ARCH-123, Done, Time history' })).toBeVisible();
+});
+
+test('edits ticket status and blocking from a mobile calendar entry, then returns to the unsaved draft', async t => {
+    const { page, state } = await workspace(t, {
+        now: '2026-02-04T12:00:00Z',
+        context: { timezoneId: 'UTC', viewport: { width: 390, height: 844 } },
+        state: {
+            timeEntries: [{ id: 'calendar-log', projectId, ticketId: assignedId, version: 0,
+                activityTitle: 'Investigate report', startTime: '2026-02-04T09:00:00Z', endTime: '2026-02-04T10:00:00Z' }]
+        }
+    });
+    await chooseWorkspace(page, '#show-calendar');
+    await page.getByRole('button', { name: /Edit calendar entry: Investigate report/ }).click();
+    const editor = page.getByRole('dialog', { name: 'Edit time entry' });
+    await editor.getByRole('textbox', { name: 'Activity title' }).fill('Unsaved activity draft');
+    const editTicket = editor.getByRole('button', { name: 'Edit ticket', exact: true });
+    await editTicket.click();
+    const history = page.getByRole('dialog', { name: 'Time history' });
+    await choose(history.locator('#history-ticket-status'), 'DOING');
+    await history.getByRole('button', { name: 'Blocked', exact: true }).click();
+    await history.getByRole('button', { name: 'Save ticket', exact: true }).click();
+    await expect(history.getByText('Enter a blocking reason.')).toBeVisible();
+    assert.equal(state.writes.length, 0);
+    await history.getByRole('textbox', { name: 'Blocking reason' }).fill('Waiting on approval');
+    await history.getByRole('button', { name: 'Save ticket', exact: true }).click();
+    await expect(history.getByText('Blocked · Waiting on approval')).toBeVisible();
+    await expect(history.locator('#ticket-time-status')).toHaveText('In progress');
+    await history.getByRole('button', { name: 'Close time history' }).click();
+    await expect(editTicket).toBeFocused();
+    await expect(editor.getByRole('textbox', { name: 'Activity title' })).toHaveValue('Unsaved activity draft');
+    await expect(editor.locator('#entry-selected-ticket-title')).toContainText('In progress');
+    assert.equal(state.writes.length, 1);
+    assert.equal(state.writes[0].resource, 'tickets');
 });
 
 test('opens the command palette with Ctrl+K from Timesheets and restores the previous focus on close', async t => {

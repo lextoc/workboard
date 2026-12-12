@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light">
     <title>Workboard</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=type-scale">
+    <link rel="stylesheet" href="styles.css?v=ticket-details">
     <link rel="stylesheet" href="calendar.css?v=type-scale">
     <link rel="stylesheet" href="statistics.css?v=type-scale">
     <script src="icons.js?v=7" defer></script>
@@ -15,10 +15,10 @@
     <script src="ticket-links.js?v=event-links" defer></script>
     <script src="calendar.js?v=log-time-icon" defer></script>
     <script src="timesheet-export.js?v=entry-ticket-number" defer></script>
-    <script src="timesheets.js?v=export-page" defer></script>
+    <script src="timesheets.js?v=ticket-details" defer></script>
     <script src="command-palette.js?v=2" defer></script>
     <script src="statistics.js?v=1" defer></script>
-    <script src="app.js?v=lane-create-dialog" defer></script>
+    <script src="app.js?v=ticket-details" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#board" hidden>Skip to board</a>
@@ -515,7 +515,10 @@
             <div id="entry-existing" hidden>
                 <div id="entry-selected-ticket" class="entry-selected-ticket" hidden>
                     <div><span>Linked ticket</span><strong id="entry-selected-ticket-title"></strong></div>
-                    <button id="change-entry-ticket" class="quiet" type="button">Change</button>
+                    <div class="entry-ticket-actions">
+                        <button id="edit-entry-ticket" class="quiet" type="button">Edit ticket</button>
+                        <button id="change-entry-ticket" class="quiet" type="button">Change</button>
+                    </div>
                 </div>
                 <div id="entry-ticket-chooser">
                     <label for="entry-ticket-search">Find a ticket</label>
@@ -562,7 +565,37 @@
         <h2 id="ticket-time-heading">Time history</h2>
         <button id="close-ticket-time" class="quiet icon-button dialog-close" type="button" aria-label="Close time history"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#close"></use></svg></button>
     </div>
-    <p id="ticket-time-title" class="ticket-time-title"></p>
+    <section class="ticket-history-summary" aria-labelledby="ticket-time-title">
+        <div class="ticket-history-header">
+            <div class="ticket-history-identity">
+                <p id="ticket-time-reference" class="ticket-history-reference" hidden></p>
+                <h3 id="ticket-time-title"></h3>
+                <div class="ticket-history-meta">
+                    <span id="ticket-time-project"></span>
+                    <span id="ticket-time-status" class="ticket-history-status"></span>
+                </div>
+            </div>
+            <button id="edit-history-ticket" type="button" class="secondary">Edit ticket</button>
+        </div>
+        <p id="ticket-time-block" class="ticket-history-block" hidden></p>
+        <form id="history-ticket-form" class="history-ticket-form" novalidate hidden>
+            <label for="history-ticket-title">Ticket title</label>
+            <textarea id="history-ticket-title" name="title" rows="2" maxlength="200" required></textarea>
+            <div class="history-ticket-state">
+                <div><label for="history-ticket-status">Status</label><project-picker id="history-ticket-status"></project-picker></div>
+                <button id="history-ticket-blocked" class="secondary" type="button" aria-pressed="false">Blocked</button>
+            </div>
+            <div id="history-ticket-block-reason" hidden>
+                <label for="history-ticket-block-note">Blocking reason</label>
+                <textarea id="history-ticket-block-note" name="blockedNote" rows="2" maxlength="1000"></textarea>
+            </div>
+            <div class="history-ticket-edit-actions">
+                <button id="cancel-history-ticket" class="secondary" type="button">Cancel</button>
+                <button type="submit" class="create-action">Save ticket</button>
+            </div>
+        </form>
+        <p id="history-ticket-feedback" class="time-feedback" role="status" hidden></p>
+    </section>
     <p id="ticket-time-feedback" class="time-feedback" role="status" aria-live="polite"></p>
     <div id="ticket-time-entries" class="time-entries"></div>
     <div class="dialog-actions"><button type="button" id="back-to-command-palette" class="secondary" hidden>Back to results</button><button type="button" id="log-from-history" aria-label="Log time" hidden></button></div>
