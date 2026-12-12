@@ -9,6 +9,7 @@ import jakarta.transaction.Transactional;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import jakarta.persistence.LockModeType;
 
 import java.util.List;
 import java.util.Map;
@@ -91,7 +92,23 @@ public class ProjectResource {
     @DELETE
     @Path("/{id}")
     public Response delete(@PathParam("id") UUID id) {
-        Project project = requireOwnedProject(id);
+        Project project = requireOwnedProject(id, LockModeType.PESSIMISTIC_WRITE);
+
+        boolean hasLoggedTime = !entityManager.createQuery("""
+            SELECT e.id FROM TimeEntry e
+            WHERE e.project.id = :projectId
+            """, UUID.class)
+                .setParameter("projectId", id)
+                .setMaxResults(1)
+                .getResultList()
+                .isEmpty();
+
+        if (hasLoggedTime) {
+            return Response.status(Response.Status.CONFLICT)
+                    .type(MediaType.APPLICATION_JSON)
+                    .entity(Map.of("message", "A project with logged time cannot be deleted."))
+                    .build();
+        }
 
         long assignedTickets = entityManager.createQuery(
                 "SELECT COUNT(t) FROM Ticket t WHERE t.project.id = :projectId",
@@ -113,6 +130,10 @@ public class ProjectResource {
     }
 
     private Project requireOwnedProject(UUID projectId) {
+        return requireOwnedProject(projectId, LockModeType.NONE);
+    }
+
+    private Project requireOwnedProject(UUID projectId, LockModeType lockMode) {
         return entityManager.createQuery("""
             SELECT p FROM Project p
             WHERE p.id = :projectId
@@ -120,7 +141,9 @@ public class ProjectResource {
             """, Project.class)
                 .setParameter("projectId", projectId)
                 .setParameter("userId", currentUser.id())
-                .getResultStream()
+                .setLockMode(lockMode)
+                .getResultList()
+                .stream()
                 .findFirst()
                 .orElseThrow(() -> new NotFoundException("Project not found."));
     }

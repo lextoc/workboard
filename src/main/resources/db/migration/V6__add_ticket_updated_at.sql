@@ -1,0 +1,11 @@
+ALTER TABLE ticket
+    ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE;
+
+UPDATE ticket
+SET updated_at = COALESCE(
+    completedAt,
+    TIMESTAMP WITH TIME ZONE '1970-01-01 00:00:00+00'
+);
+
+ALTER TABLE ticket
+    ALTER COLUMN updated_at SET NOT NULL;

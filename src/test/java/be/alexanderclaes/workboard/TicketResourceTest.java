@@ -17,10 +17,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import java.time.Duration;
+import java.time.Instant;
+
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,6 +35,9 @@ class TicketResourceTest extends AuthenticatedApiTest {
 
     @Inject
     EntityManager entityManager;
+
+    @Inject
+    MutableClock clock;
 
     @Test
     void getEndpointsIncludeProjectIdentifierAndNameForAssignedTicket() {
@@ -376,5 +385,38 @@ class TicketResourceTest extends AuthenticatedApiTest {
                 .body("status", equalTo(status))
                 .body("blocked", equalTo(blocked))
                 .body("blockedNote", note == null ? nullValue() : equalTo(note));
+    }
+
+    @Test
+    void editingAnOlderDoneTicketReturnsItToTheBoard() {
+        Instant completedAt = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        Instant editedAt = completedAt.plus(Duration.ofHours(25));
+
+        try {
+            clock.set(completedAt);
+            String ticketId = given()
+                    .body(Map.of("title", "Original title", "status", "DONE"))
+                    .post("/api/tickets")
+                    .then().statusCode(201)
+                    .extract().path("id");
+
+            clock.set(editedAt);
+            given().get("/api/tickets")
+                    .then().statusCode(200)
+                    .body("id", not(hasItem(ticketId)));
+
+            given()
+                    .body(Map.of("title", "Revised title", "status", "DONE", "blocked", false))
+                    .put("/api/tickets/{id}", ticketId)
+                    .then().statusCode(200)
+                    .body("completedAt", equalTo(completedAt.toString()))
+                    .body("updatedAt", equalTo(editedAt.toString()));
+
+            given().get("/api/tickets")
+                    .then().statusCode(200)
+                    .body("id", hasItem(ticketId));
+        } finally {
+            clock.set(null);
+        }
     }
 }

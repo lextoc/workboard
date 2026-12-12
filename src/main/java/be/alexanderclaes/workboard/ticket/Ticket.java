@@ -9,6 +9,13 @@ import java.util.Objects;
 import java.util.UUID;
 
 @Entity
+@Table(
+        name = "ticket",
+        uniqueConstraints = @UniqueConstraint(
+                name = "ticket_owner_project_external_number_unique",
+                columnNames = {"owner_id", "project_id", "external_ticket_number"}
+        )
+)
 public class Ticket {
     protected Ticket() {
     }
@@ -16,6 +23,28 @@ public class Ticket {
     public Ticket(TicketTitle title, TicketStatus status, Instant now) {
         setTitle(title);
         changeState(status, false, null, now);
+    }
+
+    public static Ticket fromTimeEntry(
+            TicketTitle title,
+            ExternalTicketNumber number,
+            Project project,
+            AppUser owner,
+            Instant now
+    ) {
+        Objects.requireNonNull(project, "Project is required.");
+        Objects.requireNonNull(owner, "Owner is required.");
+
+        UUID ownerId = owner.getId();
+        if (ownerId == null || !ownerId.equals(project.getOwnerId())) {
+            throw new IllegalArgumentException("Project must belong to the ticket owner.");
+        }
+
+        Ticket ticket = new Ticket(title, TicketStatus.TODO, now);
+        ticket.setProject(project);
+        ticket.assignOwner(owner);
+        ticket.externalTicketNumber = Objects.requireNonNull(number, "Ticket number is required.").value();
+        return ticket;
     }
 
     @Id
@@ -64,6 +93,13 @@ public class Ticket {
         return completedAt;
     }
 
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
     @ManyToOne(optional = true)
     @JoinColumn(name = "project_id", nullable = true)
     private Project project;
@@ -73,6 +109,10 @@ public class Ticket {
     }
 
     public void setProject(Project project) {
+        if (project == null && externalTicketNumber != null) {
+            throw new IllegalArgumentException("A numbered ticket must have a project.");
+        }
+
         this.project = project;
     }
 
@@ -86,6 +126,17 @@ public class Ticket {
         }
 
         this.owner = Objects.requireNonNull(owner);
+    }
+
+    @Column(name = "external_ticket_number", length = 100)
+    private String externalTicketNumber;
+
+    public String getExternalTicketNumber() {
+        return externalTicketNumber;
+    }
+
+    public UUID getOwnerId() {
+        return owner == null ? null : owner.getId();
     }
 
     public void changeState(
@@ -122,5 +173,6 @@ public class Ticket {
         this.blocked = blocked;
         this.blockedNote = blocked ? blockedNote.value() : null;
         this.completedAt = nextCompletedAt;
+        this.updatedAt = now;
     }
 }

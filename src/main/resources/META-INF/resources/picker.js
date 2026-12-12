@@ -1,6 +1,27 @@
 let pickerSequence = 0;
 
+function positionPickerPanel(trigger, panel, { minWidth, maxHeight, blockAnchor = trigger, alignEnd = false }) {
+    const rect = trigger.getBoundingClientRect();
+    const block = blockAnchor === trigger ? rect : blockAnchor.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const height = viewport?.height ?? window.innerHeight;
+    const width = viewport?.width ?? window.innerWidth;
+    const top = viewport?.offsetTop ?? 0;
+    const left = viewport?.offsetLeft ?? 0;
+    const below = height + top - block.bottom - 18;
+    const above = block.top - top - 18;
+    const flip = below < maxHeight && above > below;
+    const panelWidth = Math.min(Math.max(rect.width, minWidth), width - 24);
+    panel.style.width = `${panelWidth}px`;
+    panel.style.maxHeight = `${Math.max(44, Math.min(maxHeight, flip ? above : below))}px`;
+    const inlineStart = alignEnd ? rect.right - panelWidth : rect.left;
+    panel.style.left = `${Math.max(left + 12, Math.min(inlineStart, width + left - panelWidth - 12))}px`;
+    panel.style.top = `${flip ? block.top - panel.getBoundingClientRect().height - 6 : block.bottom + 6}px`;
+}
+
 class ProjectPicker extends HTMLElement {
+    static observedAttributes = ['required', 'aria-describedby', 'aria-invalid', 'disabled'];
+
     constructor() {
         super();
         this.items = [];
@@ -23,10 +44,7 @@ class ProjectPicker extends HTMLElement {
         this.trigger.setAttribute('aria-controls', `${key}-list`);
         this.caption = document.createElement('span');
         this.caption.className = 'picker-caption';
-        const chevron = document.createElement('span');
-        chevron.className = 'picker-chevron';
-        chevron.setAttribute('aria-hidden', 'true');
-        this.trigger.append(this.caption, chevron);
+        this.trigger.append(this.caption, createIcon('chevron-down', 'picker-chevron'));
         this.list = document.createElement('div');
         this.list.id = `${key}-list`;
         this.list.className = 'picker-list';
@@ -35,7 +53,7 @@ class ProjectPicker extends HTMLElement {
         this.append(this.trigger, this.list);
         this.trigger.addEventListener('click', () => this.isOpen ? this.close() : this.open());
         this.trigger.addEventListener('keydown', event => this.onKey(event));
-        this.list.addEventListener('pointerdown', event => event.preventDefault());
+        this.list.addEventListener('mousedown', event => event.preventDefault());
         this.list.addEventListener('click', event => {
             const option = event.target.closest('[data-option-index]');
             if (option) this.choose(Number(option.dataset.optionIndex));
@@ -73,9 +91,23 @@ class ProjectPicker extends HTMLElement {
     }
     get isOpen() { return this.list?.matches(':popover-open') ?? false; }
 
+    attributeChangedCallback(name, previous, value) {
+        if (!this.trigger) return;
+        if (name === 'disabled') {
+            this.trigger.disabled = this.disabled;
+            if (this.disabled) this.close();
+            return;
+        }
+        const attribute = name === 'required' ? 'aria-required' : name;
+        if (value === null) this.trigger.removeAttribute(attribute);
+        else this.trigger.setAttribute(attribute, name === 'required' ? 'true' : value);
+    }
+
     setOptions(items) {
-        this.items = items.map(item => ({ value: String(item.value), textContent: item.textContent }));
-        if (!this.items.some(item => item.value === this.value)) this.currentValue = this.items[0]?.value ?? '';
+        this.items = items.map(item => ({ value: String(item.value), textContent: item.textContent, disabled: Boolean(item.disabled) }));
+        if (!this.items.some(item => item.value === this.value && !item.disabled)) {
+            this.currentValue = this.items.find(item => !item.disabled)?.value ?? '';
+        }
         this.render();
     }
 
@@ -84,12 +116,15 @@ class ProjectPicker extends HTMLElement {
     render() {
         if (!this.trigger) return;
         const label = this.id ? document.querySelector(`label[for="${CSS.escape(this.id)}"]`)?.textContent : '';
-        const caption = this.selectedOptions[0]?.textContent ?? 'Choose a project';
+        const caption = this.selectedOptions[0]?.textContent ?? 'No options';
         this.caption.textContent = caption;
         this.trigger.setAttribute('aria-label', `${label || 'Project'}: ${caption}`);
         this.list.setAttribute('aria-label', label || 'Project');
         this.trigger.title = caption;
         this.trigger.disabled = this.disabled;
+        for (const name of ['required', 'aria-describedby', 'aria-invalid']) {
+            this.attributeChangedCallback(name, null, this.getAttribute(name));
+        }
         this.list.replaceChildren(...this.items.map((item, index) => {
             const option = document.createElement('div');
             option.id = `${this.list.id}-${index}`;
@@ -98,7 +133,9 @@ class ProjectPicker extends HTMLElement {
             option.dataset.value = item.value;
             option.setAttribute('role', 'option');
             option.setAttribute('aria-selected', String(item.value === this.value));
+            if (item.disabled) option.setAttribute('aria-disabled', 'true');
             option.textContent = item.textContent;
+            if (item.value === this.value) option.append(createIcon('check', 'picker-check'));
             return option;
         }));
         if (this.isOpen) {
@@ -125,35 +162,26 @@ class ProjectPicker extends HTMLElement {
 
     positionList() {
         if (!this.isOpen) return;
-        const rect = this.trigger.getBoundingClientRect();
-        const viewport = window.visualViewport;
-        const height = viewport?.height ?? window.innerHeight;
-        const width = viewport?.width ?? window.innerWidth;
-        const offsetTop = viewport?.offsetTop ?? 0;
-        const offsetLeft = viewport?.offsetLeft ?? 0;
-        const below = height + offsetTop - rect.bottom - 12;
-        const above = rect.top - offsetTop - 12;
-        const flip = below < 180 && above > below;
-        const listWidth = Math.min(Math.max(rect.width, 220), width - 24);
-        this.list.style.width = `${listWidth}px`;
-        this.list.style.maxHeight = `${Math.max(44, Math.min(280, flip ? above : below))}px`;
-        this.list.style.left = `${Math.max(offsetLeft + 12, Math.min(rect.left, width + offsetLeft - listWidth - 12))}px`;
-        this.list.style.top = `${flip ? rect.top - this.list.getBoundingClientRect().height - 6 : rect.bottom + 6}px`;
+        positionPickerPanel(this.trigger, this.list, { minWidth: 220, maxHeight: 280 });
     }
 
     setActive(index) {
+        if (!this.items[index] || this.items[index].disabled) return;
         this.activeIndex = Math.max(0, Math.min(index, this.items.length - 1));
         [...this.list.children].forEach((option, position) => option.classList.toggle('active', position === this.activeIndex));
         const active = this.list.children[this.activeIndex];
         if (active) {
             this.trigger.setAttribute('aria-activedescendant', active.id);
-            active.scrollIntoView({ block: 'nearest' });
+            const option = active.getBoundingClientRect();
+            const menu = this.list.getBoundingClientRect();
+            if (option.top < menu.top) this.list.scrollTop -= menu.top - option.top;
+            if (option.bottom > menu.bottom) this.list.scrollTop += option.bottom - menu.bottom;
         }
     }
 
     choose(index) {
         const item = this.items[index];
-        if (!item || this.disabled) return;
+        if (!item || item.disabled || this.disabled) return;
         const changed = item.value !== this.value;
         this.close();
         this.value = item.value;
@@ -174,9 +202,14 @@ class ProjectPicker extends HTMLElement {
             event.stopPropagation();
             const wasOpen = this.isOpen;
             if (!wasOpen) this.open();
-            if (key === 'Home') this.setActive(0);
-            else if (key === 'End') this.setActive(this.items.length - 1);
-            else if (wasOpen) this.setActive(this.activeIndex + (key === 'ArrowDown' ? 1 : -1));
+            if (key === 'Home') this.setActive(this.items.findIndex(item => !item.disabled));
+            else if (key === 'End') this.setActive(this.items.findLastIndex(item => !item.disabled));
+            else if (wasOpen) {
+                const step = key === 'ArrowDown' ? 1 : -1;
+                let index = this.activeIndex + step;
+                while (this.items[index]?.disabled) index += step;
+                this.setActive(index);
+            }
         } else if (key === 'Enter' || key === ' ') {
             event.preventDefault();
             if (this.isOpen) this.choose(this.activeIndex);
@@ -188,7 +221,7 @@ class ProjectPicker extends HTMLElement {
             this.typeahead = (now - this.lastTyped > 700 ? '' : this.typeahead) + key.toLocaleLowerCase();
             this.lastTyped = now;
             if (!this.isOpen) this.open();
-            const match = this.items.findIndex(item => item.textContent.toLocaleLowerCase().startsWith(this.typeahead));
+            const match = this.items.findIndex(item => !item.disabled && item.textContent.toLocaleLowerCase().startsWith(this.typeahead));
             if (match >= 0) this.setActive(match);
         }
     }

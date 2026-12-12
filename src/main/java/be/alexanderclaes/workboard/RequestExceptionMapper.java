@@ -6,6 +6,8 @@ import be.alexanderclaes.workboard.ticket.TicketTitle;
 import be.alexanderclaes.workboard.ticket.UpdateTicketRequest;
 import be.alexanderclaes.workboard.project.CreateProjectRequest;
 import be.alexanderclaes.workboard.project.UpdateProjectRequest;
+import be.alexanderclaes.workboard.timesheet.CreateTimeEntryRequest;
+import be.alexanderclaes.workboard.timesheet.UpdateTimeEntryRequest;
 import com.fasterxml.jackson.databind.exc.ValueInstantiationException;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
@@ -31,7 +33,9 @@ public class RequestExceptionMapper
                     || type == CreateTicketRequest.class
                     || type == UpdateTicketRequest.class
                     || type == CreateProjectRequest.class
-                    || type == UpdateProjectRequest.class)
+                    || type == UpdateProjectRequest.class
+                    || type == CreateTimeEntryRequest.class
+                    || type == UpdateTimeEntryRequest.class)
                     && failure.getCause() instanceof IllegalArgumentException reason) {
                 return Response.status(Response.Status.BAD_REQUEST)
                         .type(MediaType.APPLICATION_JSON_TYPE)
