@@ -1,6 +1,6 @@
 # GitHub delivery
 
-The Delivery workflow runs on pull requests, pushes to `main`, and manual requests from the Actions tab. Pull requests receive checks without production secrets. Successful `main` builds upload a 14-day GitHub artifact and deploy that exact archive through the GitHub `production` environment. Production deployments are serialized without cancelling a running deployment, and a job refuses to deploy if its commit is no longer the latest `main` revision.
+The Delivery workflow runs on pull requests, pushes to `main` or `codex/*-release` branches, and manual requests from the Actions tab. Pull requests and release-branch pushes run verification without production secrets. Successful `main` builds upload a 14-day GitHub artifact and deploy that exact archive through the GitHub `production` environment. Production deployments are serialized without cancelling a running deployment, and a job refuses to deploy if its commit is no longer the latest `main` revision.
 
 ## Activation
 
