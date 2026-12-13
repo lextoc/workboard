@@ -17,7 +17,6 @@ import static org.hamcrest.Matchers.nullValue;
 
 @QuarkusTest
 class TimeEntryRangeTest extends AuthenticatedApiTest {
-    private static final String PATH = "/api/time-entries";
     private static final String START = "2026-09-15T00:00:00Z";
     private static final String END = "2026-09-16T00:00:00Z";
 
@@ -38,32 +37,30 @@ class TimeEntryRangeTest extends AuthenticatedApiTest {
                 "ticketId", ticketId, "description", "Reviewed the change",
                 "startTime", "2026-09-15T09:00:00Z", "endTime", "2026-09-15T10:00:00Z"));
 
-        given().queryParam("start", "2026-09-15T02:00:00+02:00")
-                .queryParam("end", "2026-09-16T02:00:00+02:00")
-                .get(PATH).then().statusCode(200)
-                .body("id", equalTo(List.of(overnight, linked, late)))
-                .body("[0].ticketId", nullValue())
-                .body("[0].externalTicketNumber", nullValue())
-                .body("[0].startTime", equalTo("2026-09-14T23:00:00Z"))
-                .body("[1].ticketId", equalTo(ticketId))
-                .body("[1].externalTicketNumber", nullValue())
-                .body("[1].projectId", equalTo(projectId))
-                .body("[1].description", equalTo("Reviewed the change"))
-                .body("[1].version", equalTo(0))
-                .body("[2].endTime", equalTo("2026-09-16T02:00:00Z"));
+        given()
+                .body(Map.of("start", "2026-09-15T02:00:00+02:00", "end", "2026-09-16T02:00:00+02:00")).post("/api/time-entries/search").then().statusCode(200)
+                .body("items.id", equalTo(List.of(overnight, linked, late)))
+                .body("items[0].ticketId", nullValue())
+                .body("items[0].externalTicketNumber", nullValue())
+                .body("items[0].startTime", equalTo("2026-09-14T23:00:00Z"))
+                .body("items[1].ticketId", equalTo(ticketId))
+                .body("items[1].externalTicketNumber", nullValue())
+                .body("items[1].projectId", equalTo(projectId))
+                .body("items[1].description", equalTo("Reviewed the change"))
+                .body("items[1].version", equalTo(0))
+                .body("items[2].endTime", equalTo("2026-09-16T02:00:00Z"));
     }
 
     @Test
     void rejectsMissingMalformedAndNonIncreasingRanges() {
-        given().queryParam("start", START).get(PATH)
-                .then().statusCode(400).body("message", equalTo("Start and end are required."));
-        given().queryParam("start", "2026-09-15").queryParam("end", END).get(PATH)
-                .then().statusCode(400)
-                .body("message", equalTo("Start and end must be ISO 8601 timestamps with an offset."));
+        given().body(Map.of("start", START)).post("/api/time-entries/search")
+                .then().statusCode(400).body("message", equalTo("Provide both dates, with end after start."));
+        given().body(Map.of("start", "2026-09-15", "end", END)).post("/api/time-entries/search")
+                .then().statusCode(400);
         list(given(), START, START).then().statusCode(400)
-                .body("message", equalTo("End must be after start."));
+                .body("message", equalTo("Provide both dates, with end after start."));
         list(given(), END, START).then().statusCode(400)
-                .body("message", equalTo("End must be after start."));
+                .body("message", equalTo("Provide both dates, with end after start."));
     }
 
     @Test
@@ -80,9 +77,9 @@ class TimeEntryRangeTest extends AuthenticatedApiTest {
             String session = anonymous().body(credentials).post("/api/auth/login")
                     .then().statusCode(200).extract().cookie("workboard-session");
             list(anonymous().cookie("workboard-session", session), START, END)
-                    .then().statusCode(200).body("size()", equalTo(0));
+                    .then().statusCode(200).body("items.size()", equalTo(0));
             list(given(), START, END).then().statusCode(200)
-                    .body("id", equalTo(List.of(entryId)));
+                    .body("items.id", equalTo(List.of(entryId)));
             list(anonymous(), START, END).then().statusCode(401);
         } finally {
             QuarkusTransaction.requiringNew().run(() -> {
@@ -102,10 +99,10 @@ class TimeEntryRangeTest extends AuthenticatedApiTest {
         var body = new HashMap<>(fields);
         body.put("projectId", projectId);
         body.put("activityTitle", "Worked on Workboard");
-        return given().body(body).post(PATH).then().statusCode(201).extract().path("id");
+        return given().body(body).post("/api/time-entries").then().statusCode(201).extract().path("id");
     }
 
     private Response list(RequestSpecification request, String start, String end) {
-        return request.queryParam("start", start).queryParam("end", end).get(PATH);
+        return request.body(Map.of("start", start, "end", end)).post("/api/time-entries/search");
     }
 }

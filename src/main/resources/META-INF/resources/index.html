@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light">
     <title>Workboard</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=entry-planner">
+    <link rel="stylesheet" href="styles.css?v=timesheets-horizontal">
     <link rel="stylesheet" href="calendar.css?v=entry-planner">
     <link rel="stylesheet" href="statistics.css?v=type-scale">
     <script src="icons.js?v=9" defer></script>
@@ -14,12 +14,12 @@
     <script src="date-picker.js?v=date-years" defer></script>
     <script src="ticket-links.js?v=event-links" defer></script>
     <script src="calendar.js?v=entry-planner" defer></script>
-    <script src="timesheet-export.js?v=entry-ticket-number" defer></script>
-    <script src="timesheets.js?v=entry-planner" defer></script>
-    <script src="command-palette.js?v=2" defer></script>
-    <script src="statistics.js?v=1" defer></script>
-    <script src="project-tickets.js?v=1" defer></script>
-    <script src="app.js?v=project-tickets" defer></script>
+    <script src="timesheet-export.js?v=entity-search" defer></script>
+    <script src="timesheets.js?v=entity-search" defer></script>
+    <script src="command-palette.js?v=entity-search" defer></script>
+    <script src="statistics.js?v=entity-search" defer></script>
+    <script src="project-tickets.js?v=entity-search" defer></script>
+    <script src="app.js?v=entity-search" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#board" hidden>Skip to board</a>
@@ -244,7 +244,7 @@
         </div>
         <p id="time-filter-feedback" class="time-feedback" role="status" hidden></p>
         <p id="timesheets-feedback" class="time-feedback" role="status" aria-live="polite"></p>
-        <div id="time-entries" class="time-entries" aria-label="Time entries" tabindex="0"></div>
+        <div id="time-entries" class="time-entries" role="region" aria-label="Time entries" tabindex="0"></div>
         <section id="time-calendar" aria-label="Time entry calendar" tabindex="-1" hidden>
             <div id="phone-day-planner" class="phone-day-planner" hidden>
                 <div id="phone-calendar-week" class="phone-calendar-week" role="group" aria-label="Days of the week"></div>

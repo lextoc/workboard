@@ -1,4 +1,4 @@
-function createCommandPalette({ api, getTicketUrlPrefix, getProjects, getUnassignedTickets, getCommands,
+function createCommandPalette({ searchApi, findTicket, getTicketUrlPrefix, getProjects, getUnassignedTickets, getCommands,
     openProject, openHistory, logTime, editEntry, closeNavigation }) {
     const trigger = document.querySelector('#open-command-palette');
     const dialog = document.querySelector('#command-palette');
@@ -10,7 +10,6 @@ function createCommandPalette({ api, getTicketUrlPrefix, getProjects, getUnassig
         [section.dataset.paletteGroup, section]));
     const statuses = { TODO: 'To do', DOING: 'In progress', DONE: 'Done' };
     const entryDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
-    const entryRange = new URLSearchParams({ start: '0001-01-01T00:00:00Z', end: '9999-12-31T23:59:59Z' });
     const appleKeyboard = /^(Mac|iPhone|iPad|iPod)/.test(navigator.platform);
     trigger.querySelector('kbd').textContent = appleKeyboard ? '⌘ K' : 'Ctrl K';
     trigger.setAttribute('aria-keyshortcuts', appleKeyboard ? 'Meta+K' : 'Control+K');
@@ -109,7 +108,7 @@ function createCommandPalette({ api, getTicketUrlPrefix, getProjects, getUnassig
             const started = generation;
             announce('Opening ticket…');
             try {
-                const current = await api('/' + encodeURIComponent(ticket.id));
+                const current = await findTicket(ticket.id);
                 if (!dialog.open || started !== generation) return;
                 announce('');
                 if (forTimeEntry) {
@@ -149,7 +148,7 @@ function createCommandPalette({ api, getTicketUrlPrefix, getProjects, getUnassig
     function loadEntries(names) {
         if (!entryIndex) {
             entryRequest = new AbortController();
-            entryIndex = api('?' + entryRange, { signal: entryRequest.signal }, 'time-entries')
+            entryIndex = searchApi('time-entries', {}, { signal: entryRequest.signal }).then(result => result.items)
                 .then(entries => entries.reverse().map(entry => {
                     const start = new Date(entry.startTime);
                     const project = names.get(entry.projectId);
@@ -192,8 +191,9 @@ function createCommandPalette({ api, getTicketUrlPrefix, getProjects, getUnassig
 
         const findTickets = async () => {
             const responses = await Promise.allSettled(projects.map(async project => {
-                const params = new URLSearchParams({ projectId: project.id, q: search });
-                const tickets = await api('/lookup?' + params, { signal });
+                const { items: tickets } = await searchApi('tickets', {
+                    projectId: project.id, q: search, includeOlderDone: true, pageSize: 50, newestFirst: true
+                }, { signal });
                 return tickets.map(ticket => ({ ...ticket, projectId: project.id, projectName: project.name }));
             }));
             if (!current()) return false;

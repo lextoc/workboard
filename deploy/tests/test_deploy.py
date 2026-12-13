@@ -157,7 +157,7 @@ class DeploymentTests(unittest.TestCase):
 class VerificationTests(unittest.TestCase):
     def test_waits_for_protected_api_and_local_health_then_runs_session_smoke(self):
         def request(url):
-            if url.endswith("/api/tickets"):
+            if url.endswith("/api/auth/me"):
                 return 401, b""
             return 200, b'{"status":"UP"}'
         with patch.object(deployment, "request", side_effect=request), \

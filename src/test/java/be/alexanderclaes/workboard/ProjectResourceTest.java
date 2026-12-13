@@ -48,9 +48,9 @@ class ProjectResourceTest extends AuthenticatedApiTest {
         UUID first = createProject("First empty project");
         UUID second = createProject("Second empty project");
 
-        List<String> ids = given().when().get("/api/projects")
+        List<String> ids = given().when().body(Map.of()).post("/api/projects/search")
                 .then().statusCode(200)
-                .extract().jsonPath().getList("id", String.class);
+                .extract().jsonPath().getList("items.id", String.class);
 
         assertTrue(ids.containsAll(List.of(first.toString(), second.toString())));
         assertEquals(ids.stream().sorted().toList(), ids);
@@ -134,8 +134,8 @@ class ProjectResourceTest extends AuthenticatedApiTest {
         given().when().delete("/api/projects/{id}", projectId).then().statusCode(204);
         projects.remove(projectId);
 
-        given().when().get("/api/projects").then().statusCode(200)
-                .body("id", not(hasItem(projectId.toString())));
+        given().when().body(Map.of()).post("/api/projects/search").then().statusCode(200)
+                .body("items.id", not(hasItem(projectId.toString())));
         given().when().delete("/api/projects/{id}", projectId)
                 .then().statusCode(404).body("message", equalTo("Project not found."));
     }
@@ -196,8 +196,8 @@ class ProjectResourceTest extends AuthenticatedApiTest {
         UUID projectId = createProject("Original assignment");
         UUID ticketId = createTicket(Map.of("title", "Original ticket", "status", "TODO", "projectId", projectId));
         Map<String, Object> before = storedTicket(ticketId);
-        List<String> idsBefore = given().get("/api/tickets").then().statusCode(200)
-                .extract().jsonPath().getList("id", String.class);
+        List<String> idsBefore = given().body(Map.of()).post("/api/tickets/search").then().statusCode(200)
+                .extract().jsonPath().getList("items.id", String.class);
         UUID missing = UUID.randomUUID();
 
         given().contentType(ContentType.JSON)
@@ -211,8 +211,8 @@ class ProjectResourceTest extends AuthenticatedApiTest {
                 .then().statusCode(404).body("message", equalTo("Project not found."));
 
         assertEquals(before, storedTicket(ticketId));
-        assertEquals(idsBefore, given().get("/api/tickets").then().statusCode(200)
-                .extract().jsonPath().getList("id", String.class));
+        assertEquals(idsBefore, given().body(Map.of()).post("/api/tickets/search").then().statusCode(200)
+                .extract().jsonPath().getList("items.id", String.class));
         assertProjectName(projectId, "Original assignment");
     }
 
@@ -239,8 +239,8 @@ class ProjectResourceTest extends AuthenticatedApiTest {
                 ticket.changeState(TicketStatus.TODO, false, null, Instant.now());
                 ticket.changeState(TicketStatus.DONE, false, null, Instant.now().minus(Duration.ofDays(2)));
             });
-            given().when().get("/api/tickets").then().statusCode(200)
-                    .body("id", not(hasItem(ticketId.toString())));
+            given().when().body(Map.of()).post("/api/tickets/search").then().statusCode(200)
+                    .body("items.id", not(hasItem(ticketId.toString())));
         }
         Map<String, Object> before = storedTicket(ticketId);
 
@@ -269,24 +269,24 @@ class ProjectResourceTest extends AuthenticatedApiTest {
     }
 
     private List<Map<String, Object>> projectList() {
-        return given().get("/api/projects").then().statusCode(200).extract().jsonPath().getList("$");
+        return given().body(Map.of()).post("/api/projects/search").then().statusCode(200).extract().jsonPath().getList("items");
     }
 
     private void assertProjectName(UUID id, String name) {
-        given().when().get("/api/projects").then().statusCode(200)
-                .body("find { it.id == '" + id + "' }.name", equalTo(name));
+        given().when().body(Map.of()).post("/api/projects/search").then().statusCode(200)
+                .body("items.find { it.id == '" + id + "' }.name", equalTo(name));
     }
 
     private Map<String, Object> storedTicket(UUID id) {
-        return given().get("/api/tickets/{id}", id).then().statusCode(200).extract().jsonPath().getMap("$");
+        return given().body(Map.of("ids", List.of(id), "includeOlderDone", true)).post("/api/tickets/search").then().statusCode(200).extract().jsonPath().getMap("items[0]");
     }
 
     private void assertAssignment(UUID ticketId, UUID projectId, String name) {
-        given().when().get("/api/tickets/{id}", ticketId).then().statusCode(200)
-                .body("projectId", projectId == null ? nullValue() : equalTo(projectId.toString()))
-                .body("projectName", name == null ? nullValue() : equalTo(name));
-        String ticket = "find { it.id == '" + ticketId + "' }";
-        given().when().get("/api/tickets").then().statusCode(200)
+        given().when().body(Map.of("ids", List.of(ticketId), "includeOlderDone", true)).post("/api/tickets/search").then().statusCode(200)
+                .body("items[0].projectId", projectId == null ? nullValue() : equalTo(projectId.toString()))
+                .body("items[0].projectName", name == null ? nullValue() : equalTo(name));
+        String ticket = "items.find { it.id == '" + ticketId + "' }";
+        given().when().body(Map.of()).post("/api/tickets/search").then().statusCode(200)
                 .body(ticket + ".id", equalTo(ticketId.toString()))
                 .body(ticket + ".projectId", projectId == null ? nullValue() : equalTo(projectId.toString()))
                 .body(ticket + ".projectName", name == null ? nullValue() : equalTo(name));

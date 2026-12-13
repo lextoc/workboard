@@ -1,4 +1,4 @@
-function createTimesheetExport({ api, getProjects, getRange, getProjectFilter }) {
+function createTimesheetExport({ searchApi, getProjects, getRange, getProjectFilter }) {
     const trigger = document.querySelector('#open-time-export');
     const dialog = document.querySelector('#time-export');
     const page = document.querySelector('#export-content');
@@ -249,10 +249,10 @@ function createTimesheetExport({ api, getProjects, getRange, getProjectFilter })
         entryRequest = request;
         report('Loading entries…');
         try {
-            const params = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
+            const params = { start: start.toISOString(), end: end.toISOString() };
             const [result, catalog] = await Promise.all([
-                api('?' + params, { signal: request.signal }, 'time-entries'),
-                api('', { signal: request.signal }, 'projects')
+                searchApi('time-entries', params, { signal: request.signal }).then(result => result.items),
+                searchApi('projects', {}, { signal: request.signal }).then(result => result.items)
             ]);
             if (request.signal.aborted || !isActive()) return;
             if (!Array.isArray(result) || !Array.isArray(catalog)) throw new Error('Could not read entries or projects.');

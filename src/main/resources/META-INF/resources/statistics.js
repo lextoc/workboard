@@ -1,4 +1,4 @@
-function createStatistics({ api, getProjects, getBoardTickets, duration }) {
+function createStatistics({ searchApi, getProjects, getBoardTickets, duration }) {
     const view = document.querySelector('#statistics-view');
     const period = document.querySelector('#statistics-period');
     const project = document.querySelector('#statistics-project');
@@ -259,13 +259,13 @@ function createStatistics({ api, getProjects, getBoardTickets, duration }) {
             ...projects.map(item => ({ value: item.id, textContent: item.name }))]);
         const range = rangeFor(Number(period.value));
         const projectId = project.value;
-        const query = new URLSearchParams({ start: range.priorStart.toISOString(), end: range.end.toISOString() });
+        const query = { start: range.priorStart.toISOString(), end: range.end.toISOString() };
         report.hidden = true;
         feedback.classList.remove('error');
         feedback.textContent = 'Loading statistics…';
         view.setAttribute('aria-busy', 'true');
         try {
-            const entries = await api('?' + query, { signal: load.signal }, 'time-entries');
+            const entries = (await searchApi('time-entries', query, { signal: load.signal })).items;
             if (request !== load) return;
             if (!Array.isArray(entries)) throw new Error('Expected a list of time entries.');
             const summary = summarize(entries, range, projectId);

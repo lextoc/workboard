@@ -1,5 +1,6 @@
 package be.alexanderclaes.workboard;
 
+import java.util.List;
 import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Test;
 
@@ -18,8 +19,8 @@ class LoggedTimeConflictTest extends AuthenticatedApiTest {
                 .body(Map.of("title", "Original title", "status", "TODO", "projectId", projectId))
                 .post("/api/tickets")
                 .then().statusCode(201).extract().path("id");
-        String updatedAt = given().get("/api/tickets/{id}", ticketId)
-                .then().statusCode(200).extract().path("updatedAt");
+        String updatedAt = given().body(Map.of("ids", List.of(ticketId), "includeOlderDone", true)).post("/api/tickets/search")
+                .then().statusCode(200).extract().path("items[0].updatedAt");
         logTime(projectId, ticketId);
 
         given().delete("/api/tickets/{id}", ticketId)
@@ -39,11 +40,11 @@ class LoggedTimeConflictTest extends AuthenticatedApiTest {
                 .then().statusCode(409)
                 .body("message", equalTo("A ticket with logged time cannot change projects."));
 
-        given().get("/api/tickets/{id}", ticketId)
+        given().body(Map.of("ids", List.of(ticketId), "includeOlderDone", true)).post("/api/tickets/search")
                 .then().statusCode(200)
-                .body("title", equalTo("Original title"))
-                .body("projectId", equalTo(projectId))
-                .body("updatedAt", equalTo(updatedAt));
+                .body("items[0].title", equalTo("Original title"))
+                .body("items[0].projectId", equalTo(projectId))
+                .body("items[0].updatedAt", equalTo(updatedAt));
 
         edit.put("projectId", projectId);
         given().body(edit).put("/api/tickets/{id}", ticketId)

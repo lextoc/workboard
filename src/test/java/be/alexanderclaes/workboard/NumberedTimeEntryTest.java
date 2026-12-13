@@ -29,17 +29,17 @@ class NumberedTimeEntryTest extends AuthenticatedApiTest {
         String entryId = first.path("id");
         String ticketId = first.path("ticketId");
 
-        given().get("/api/tickets/{id}", ticketId).then().statusCode(200)
-                .body("title", equalTo("Fix validation failure"))
-                .body("externalTicketNumber", equalTo("ABC-123"))
-                .body("status", equalTo("TODO"));
+        given().body(Map.of("ids", List.of(ticketId), "includeOlderDone", true)).post("/api/tickets/search").then().statusCode(200)
+                .body("items[0].title", equalTo("Fix validation failure"))
+                .body("items[0].externalTicketNumber", equalTo("ABC-123"))
+                .body("items[0].status", equalTo("TODO"));
 
         given().body(Map.of(
                 "title", "Fix validation failure", "status", "DOING", "blocked", false,
                 "projectId", projectId
         )).put("/api/tickets/{id}", ticketId).then().statusCode(200);
-        String updatedAt = given().get("/api/tickets/{id}", ticketId)
-                .then().statusCode(200).extract().path("updatedAt");
+        String updatedAt = given().body(Map.of("ids", List.of(ticketId), "includeOlderDone", true)).post("/api/tickets/search")
+                .then().statusCode(200).extract().path("items[0].updatedAt");
 
         var secondRequest = entry(projectId, "abc-123", "Verified the fix");
         secondRequest.put("newTicketTitle", "A different proposed title");
@@ -51,16 +51,16 @@ class NumberedTimeEntryTest extends AuthenticatedApiTest {
                 .body("externalTicketNumber", equalTo("ABC-123"))
                 .body("activityTitle", equalTo("Verified the fix"));
 
-        given().queryParam("start", "2026-09-15T00:00:00Z").queryParam("end", "2026-09-16T00:00:00Z")
-                .get("/api/time-entries").then().statusCode(200)
-                .body("externalTicketNumber", equalTo(List.of("ABC-123", "ABC-123")));
-        given().get("/api/tickets/{id}/time-entries", ticketId).then().statusCode(200)
-                .body("entries.externalTicketNumber", equalTo(List.of("ABC-123", "ABC-123")));
+        given()
+                .body(Map.of("start", "2026-09-15T00:00:00Z", "end", "2026-09-16T00:00:00Z")).post("/api/time-entries/search").then().statusCode(200)
+                .body("items.externalTicketNumber", equalTo(List.of("ABC-123", "ABC-123")));
+        given().body(Map.of("ticketIds", List.of(ticketId), "newestFirst", true, "includeDuration", true)).post("/api/time-entries/search").then().statusCode(200)
+                .body("items.externalTicketNumber", equalTo(List.of("ABC-123", "ABC-123")));
 
-        given().get("/api/tickets/{id}", ticketId).then().statusCode(200)
-                .body("title", equalTo("Fix validation failure"))
-                .body("status", equalTo("DOING"))
-                .body("updatedAt", equalTo(updatedAt));
+        given().body(Map.of("ids", List.of(ticketId), "includeOlderDone", true)).post("/api/tickets/search").then().statusCode(200)
+                .body("items[0].title", equalTo("Fix validation failure"))
+                .body("items[0].status", equalTo("DOING"))
+                .body("items[0].updatedAt", equalTo(updatedAt));
     }
 
     @Test
@@ -75,10 +75,10 @@ class NumberedTimeEntryTest extends AuthenticatedApiTest {
                 .body("ticketId", notNullValue()).body("ticketId", not(equalTo(firstTicket)))
                 .extract().path("ticketId");
 
-        given().get("/api/tickets/{id}", secondTicket).then().statusCode(200)
-                .body("projectId", equalTo(secondProject))
-                .body("title", equalTo("Second activity"))
-                .body("externalTicketNumber", equalTo("ABC-123"));
+        given().body(Map.of("ids", List.of(secondTicket), "includeOlderDone", true)).post("/api/tickets/search").then().statusCode(200)
+                .body("items[0].projectId", equalTo(secondProject))
+                .body("items[0].title", equalTo("Second activity"))
+                .body("items[0].externalTicketNumber", equalTo("ABC-123"));
     }
 
     @Test
@@ -93,8 +93,8 @@ class NumberedTimeEntryTest extends AuthenticatedApiTest {
 
         given().body(request).post("/api/time-entries").then().statusCode(400)
                 .body("message", equalTo("Send either a ticket ID or an external ticket number."));
-        given().get("/api/tickets").then().statusCode(200)
-                .body("id", equalTo(List.of(ticketId)));
+        given().body(Map.of()).post("/api/tickets/search").then().statusCode(200)
+                .body("items.id", equalTo(List.of(ticketId)));
     }
 
     private String createProject(String name) {

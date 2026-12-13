@@ -88,7 +88,7 @@ def verify(require_health=True):
     while time.monotonic() < deadline:
         try:
             active = subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", "workboard.service"]).returncode == 0
-            status, _ = request("http://127.0.0.1:18083/api/tickets")
+            status, _ = request("http://127.0.0.1:18083/api/auth/me")
             if active and status == 401:
                 if not require_health:
                     break

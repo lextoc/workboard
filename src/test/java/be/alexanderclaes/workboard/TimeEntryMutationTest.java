@@ -1,5 +1,6 @@
 package be.alexanderclaes.workboard;
 
+import java.util.List;
 import be.alexanderclaes.workboard.auth.AppUser;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
@@ -36,16 +37,16 @@ class TimeEntryMutationTest extends AuthenticatedApiTest {
         given().body(update).put(ENTRY_PATH, entry.id()).then().statusCode(409);
         given().queryParam("version", entry.version()).delete(ENTRY_PATH, entry.id())
                 .then().statusCode(409);
-        given().queryParam("start", START).queryParam("end", END).get("/api/time-entries")
+        given().body(Map.of("start", START, "end", END)).post("/api/time-entries/search")
                 .then().statusCode(200)
-                .body("size()", equalTo(1))
-                .body("[0].activityTitle", equalTo("First edit"))
-                .body("[0].version", equalTo(nextVersion));
+                .body("items.size()", equalTo(1))
+                .body("items[0].activityTitle", equalTo("First edit"))
+                .body("items[0].version", equalTo(nextVersion));
 
         given().queryParam("version", nextVersion).delete(ENTRY_PATH, entry.id())
                 .then().statusCode(204);
-        given().queryParam("start", START).queryParam("end", END).get("/api/time-entries")
-                .then().statusCode(200).body("size()", equalTo(0));
+        given().body(Map.of("start", START, "end", END)).post("/api/time-entries/search")
+                .then().statusCode(200).body("items.size()", equalTo(0));
         given().queryParam("version", nextVersion).delete(ENTRY_PATH, entry.id())
                 .then().statusCode(404);
     }
@@ -69,10 +70,10 @@ class TimeEntryMutationTest extends AuthenticatedApiTest {
 
         given().queryParam("version", other.version()).delete(ENTRY_PATH, other.id())
                 .then().statusCode(204);
-        given().get("/api/tickets/{id}", other.ticketId()).then().statusCode(200)
-                .body("externalTicketNumber", equalTo("ABC-123"));
-        given().get("/api/tickets/{id}", entry.ticketId()).then().statusCode(200)
-                .body("projectId", equalTo(original)).body("externalTicketNumber", equalTo("ABC-123"));
+        given().body(Map.of("ids", List.of(other.ticketId()), "includeOlderDone", true)).post("/api/tickets/search").then().statusCode(200)
+                .body("items[0].externalTicketNumber", equalTo("ABC-123"));
+        given().body(Map.of("ids", List.of(entry.ticketId()), "includeOlderDone", true)).post("/api/tickets/search").then().statusCode(200)
+                .body("items[0].projectId", equalTo(original)).body("items[0].externalTicketNumber", equalTo("ABC-123"));
         given().body(ticketEdit(null)).put("/api/tickets/{id}", entry.ticketId())
                 .then().statusCode(409).body("message", equalTo("A numbered ticket must have a project."));
         given().body(ticketEdit(occupied)).put("/api/tickets/{id}", entry.ticketId())
@@ -136,9 +137,9 @@ class TimeEntryMutationTest extends AuthenticatedApiTest {
                     .put(ENTRY_PATH, entry.id()).then().statusCode(404);
             anonymous().cookie("workboard-session", session).queryParam("version", entry.version())
                     .delete(ENTRY_PATH, entry.id()).then().statusCode(404);
-            given().queryParam("start", START).queryParam("end", END).get("/api/time-entries")
-                    .then().statusCode(200).body("[0].id", equalTo(entry.id()))
-                    .body("[0].version", equalTo(entry.version()));
+            given().body(Map.of("start", START, "end", END)).post("/api/time-entries/search")
+                    .then().statusCode(200).body("items[0].id", equalTo(entry.id()))
+                    .body("items[0].version", equalTo(entry.version()));
         } finally {
             QuarkusTransaction.requiringNew().run(() -> {
                 authEntityManager.createQuery("DELETE FROM UserSession s WHERE s.user.id = :id")

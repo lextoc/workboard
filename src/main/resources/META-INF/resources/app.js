@@ -250,7 +250,6 @@ function apiErrorMessage(response, data, body) {
 
 async function api(path = '', options = {}, resource = 'tickets') {
     const generation = sessionGeneration;
-    const { includeHeaders, ...fetchOptions } = options;
     const method = (options.method ?? 'GET').toUpperCase();
     const headers = new Headers(options.headers);
     headers.set('Accept', 'application/json');
@@ -259,7 +258,7 @@ async function api(path = '', options = {}, resource = 'tickets') {
     let body;
     try {
         response = await fetch(`/api/${resource}${path}`, {
-            ...fetchOptions,
+            ...options,
             method,
             credentials: 'same-origin',
             headers
@@ -288,7 +287,24 @@ async function api(path = '', options = {}, resource = 'tickets') {
     if (body && data === null && response.status !== 204) {
         throw new Error('The server returned an unexpected response. Refresh to check the saved state.');
     }
-    return includeHeaders ? { data, headers: response.headers } : data;
+    return data;
+}
+
+function searchApi(resource, filters = {}, { signal } = {}) {
+    return api('/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(filters),
+        signal
+    }, resource);
+}
+
+async function findTicket(id) {
+    const { items } = await searchApi('tickets', { ids: [id], includeOlderDone: true });
+    if (items.length) return items[0];
+    const error = new Error('This ticket could not be found. Refresh and try again.');
+    error.status = 404;
+    throw error;
 }
 
 function cardFor(id) {
@@ -528,7 +544,7 @@ function updateProjectAvailability() {
 
 async function loadProjects() {
     try {
-        const projects = await api('', {}, 'projects');
+        const projects = (await searchApi('projects')).items;
         if (!Array.isArray(projects) || projects.some(project => !project?.id || typeof project.name !== 'string')) {
             throw new Error('Expected a project list from the server.');
         }
@@ -697,7 +713,7 @@ async function updateTicket(current, changes) {
 async function saveTicket(id, changes) {
     const current = savedTickets.get(String(id));
     await updateTicket(current, changes);
-    const ticket = normalizeTicket(await api(`/${id}`));
+    const ticket = normalizeTicket(await findTicket(id));
     editingTickets.delete(String(id));
     placeTicket(ticket);
     const message = cardFor(id).querySelector('.ticket-feedback');
@@ -1129,10 +1145,7 @@ async function loadTickets() {
     try {
         await loadProjects();
         if (!currentAccount) return false;
-        const [tickets, totals] = await Promise.all([
-            api(),
-            api('/time-totals').catch(() => null)
-        ]);
+        const { items: tickets, timeTotals: totals } = await searchApi('tickets', { includeTimeTotals: true });
         if (!currentAccount) return false;
         if (!Array.isArray(tickets)) throw new Error('Expected a ticket list from the server.');
         if (Array.isArray(totals)) {
@@ -1179,7 +1192,7 @@ async function createTicket(title, status, projectId, onCreated) {
         body: JSON.stringify({ title, status, projectId })
     });
     onCreated();
-    const ticket = normalizeTicket(await api(`/${created.id}`));
+    const ticket = normalizeTicket(await findTicket(created.id));
     placeTicket(ticket);
     if (ticket.projectId !== projectId) {
         throw new Error('The ticket was created, but its project assignment was not applied. Refresh the board before trying again.');
@@ -1812,7 +1825,7 @@ logoutButton.addEventListener('click', async () => {
 });
 
 const timesheets = createTimesheets({
-    api, updateTicket, getTicketUrlPrefix, getBoardTicket: id => savedTickets.get(id),
+    api, searchApi, findTicket, updateTicket, getTicketUrlPrefix, getBoardTicket: id => savedTickets.get(id),
     getProjects: () => [...savedProjects.values()].sort((first, second) => first.name.localeCompare(second.name)),
     projectsAvailable: () => projectCatalogReady,
     onChange: () => {
@@ -1826,7 +1839,7 @@ const timesheets = createTimesheets({
 });
 
 const projectTickets = createProjectTickets({
-    api, getTicketUrlPrefix, statusLabels: boardStatusLabels,
+    api, searchApi, getTicketUrlPrefix, statusLabels: boardStatusLabels,
     getProjects: () => [...savedProjects.values()].sort((first, second) => first.name.localeCompare(second.name)),
     projectsAvailable: () => projectCatalogReady,
     openHistory: timesheets.showHistory,
@@ -1840,14 +1853,14 @@ const projectTickets = createProjectTickets({
 });
 
 const statistics = createStatistics({
-    api,
+    searchApi,
     getProjects: () => [...savedProjects.values()],
     getBoardTickets: () => boardCatalogReady ? [...savedTickets.values()] : null,
     duration: timesheets.duration
 });
 
 const commandPalette = createCommandPalette({
-    api, getTicketUrlPrefix,
+    searchApi, findTicket, getTicketUrlPrefix,
     getProjects: () => [...savedProjects.values()].sort((first, second) => first.name.localeCompare(second.name)),
     getUnassignedTickets: () => [...savedTickets.values()].filter(ticket => !ticket.projectId),
     getCommands: workspaceCommands,

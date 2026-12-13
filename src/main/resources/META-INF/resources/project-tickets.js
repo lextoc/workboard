@@ -1,4 +1,4 @@
-function createProjectTickets({ api, getProjects, projectsAvailable, getTicketUrlPrefix, statusLabels, openHistory, onProjectChange, onDeleted, onBusy }) {
+function createProjectTickets({ api, searchApi, getProjects, projectsAvailable, getTicketUrlPrefix, statusLabels, openHistory, onProjectChange, onDeleted, onBusy }) {
     const view = document.querySelector('#project-tickets-view');
     const project = view.querySelector('#ticket-list-project');
     const search = view.querySelector('#ticket-list-search');
@@ -129,14 +129,14 @@ function createProjectTickets({ api, getProjects, projectsAvailable, getTicketUr
         previous.disabled = next.disabled = true;
         updateSelection();
         try {
-            const params = new URLSearchParams({ projectId, includeOlderDone: 'true', page: nextPage, pageSize });
-            if (query) params.set('q', query);
-            if (status) params.set('status', status);
-            const { data, headers } = await api('?' + params, { includeHeaders: true });
+            const result = await searchApi('tickets', {
+                projectId, q: query, status: status || undefined,
+                includeOlderDone: true, page: nextPage, pageSize
+            });
             if (id !== request) return;
-            items = data;
-            page = Number(headers.get('X-Page'));
-            total = Number(headers.get('X-Total-Count'));
+            items = result.items;
+            page = result.page;
+            total = result.total;
             if (!total) summary.textContent = query || status ? 'No tickets match your filters.' : 'No tickets in this project.';
             else if (!items.length) summary.textContent = 'The ticket list changed. Refresh tickets to see the latest results.';
             else {

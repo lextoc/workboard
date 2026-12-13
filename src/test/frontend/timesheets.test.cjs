@@ -121,7 +121,7 @@ test('Timesheets entry lifecycle and board history against Workboard', {
     await page.getByRole('button', { name: 'Timesheets', exact: true }).click();
     await page.getByRole('button', { name: 'Edit time entry: Verified the fix' }).click();
     const range = new URLSearchParams({ start: date + 'T00:00:00Z', end: date + 'T23:59:59Z' });
-    const data = await (await page.request.get(origin + '/api/time-entries?' + range)).json();
+    const { items: data } = await (await page.request.post(origin + '/api/time-entries/search', { headers: { Origin: origin, 'X-Workboard-Request': '1' }, data: Object.fromEntries(range) })).json();
     const saved = data.find(item => item.activityTitle === 'Verified the fix');
     const remote = await page.request.put(origin + '/api/time-entries/' + saved.id, {
         headers: { Origin: origin, 'X-Workboard-Request': '1' },
@@ -238,7 +238,7 @@ test('Timesheets entry lifecycle and board history against Workboard', {
     assert.equal(copy.ticketId, saved.ticketId);
     assert.notEqual(copy.id, saved.id);
     assert.equal(copy.description, 'Edited from ticket history');
-    const original = await (await page.request.get(origin + '/api/time-entries?' + range)).json();
+    const { items: original } = await (await page.request.post(origin + '/api/time-entries/search', { headers: { Origin: origin, 'X-Workboard-Request': '1' }, data: Object.fromEntries(range) })).json();
     assert.equal(original.find(item => item.id === saved.id).activityTitle, 'Verified in another tab');
     await page.getByRole('banner').getByRole('button', { name: 'Search Workboard' }).click();
     const palette = page.getByRole('dialog', { name: 'Command palette' });

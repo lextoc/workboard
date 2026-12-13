@@ -144,7 +144,7 @@ class AuthResourceTest {
         clock.set(expiry);
         withSession(token).get("/api/auth/me").then().statusCode(401);
         clock.set(expiry.plusSeconds(1));
-        withSession(token).get("/api/tickets").then().statusCode(401);
+        withSession(token).body(Map.of()).post("/api/tickets/search").then().statusCode(401);
     }
 
     @Test
@@ -192,12 +192,12 @@ class AuthResourceTest {
     void rejectsAnonymousAccessToEveryBoardOperation() {
         for (String resource : List.of("tickets", "projects")) {
             String base = "/api/" + resource;
-            request().get(base).then().statusCode(401);
+            request().body("{}").post(base + "/search").then().statusCode(401);
             request().body("{}").post(base).then().statusCode(401);
             request().body("{}").put(base + "/" + UUID.randomUUID()).then().statusCode(401);
             request().delete(base + "/" + UUID.randomUUID()).then().statusCode(401);
         }
-        request().get("/api/tickets/" + UUID.randomUUID()).then().statusCode(401);
+        request().body("{}").post("/api/time-entries/search").then().statusCode(401);
     }
 
     @Test
@@ -212,9 +212,9 @@ class AuthResourceTest {
                 .post("/api/projects").then().statusCode(201).extract().path("id");
         String ticketId = withSession(a).body(Map.of("title", "Private", "status", "DONE", "projectId", projectId))
                 .post("/api/tickets").then().statusCode(201).extract().path("id");
-        withSession(b).get("/api/projects").then().statusCode(200).body("size()", equalTo(0));
-        withSession(b).get("/api/tickets").then().statusCode(200).body("size()", equalTo(0));
-        withSession(b).get("/api/tickets/" + ticketId).then().statusCode(404);
+        withSession(b).body(Map.of()).post("/api/projects/search").then().statusCode(200).body("items.size()", equalTo(0));
+        withSession(b).body(Map.of()).post("/api/tickets/search").then().statusCode(200).body("items.size()", equalTo(0));
+        withSession(b).body(Map.of("ids", List.of(ticketId), "includeOlderDone", true)).post("/api/tickets/search").then().statusCode(200).body("total", equalTo(0));
         Map<String, Object> update = Map.of("title", "Stolen", "status", "TODO", "blocked", false);
         withSession(b).body(update).put("/api/tickets/" + ticketId).then().statusCode(404);
         withSession(b).delete("/api/tickets/" + ticketId).then().statusCode(404);
@@ -226,8 +226,8 @@ class AuthResourceTest {
                 .post("/api/tickets").then().statusCode(201).extract().path("id");
         withSession(b).body(Map.of("title", "Other", "status", "TODO", "blocked", false, "projectId", projectId))
                 .put("/api/tickets/" + otherTicket).then().statusCode(404);
-        withSession(a).get("/api/tickets/" + ticketId).then().statusCode(200).body("title", equalTo("Private"));
-        withSession(b).get("/api/tickets/" + otherTicket).then().statusCode(200).body("projectId", nullValue());
+        withSession(a).body(Map.of("ids", List.of(ticketId), "includeOlderDone", true)).post("/api/tickets/search").then().statusCode(200).body("items[0].title", equalTo("Private"));
+        withSession(b).body(Map.of("ids", List.of(otherTicket), "includeOlderDone", true)).post("/api/tickets/search").then().statusCode(200).body("items[0].projectId", nullValue());
     }
 
     @Test
