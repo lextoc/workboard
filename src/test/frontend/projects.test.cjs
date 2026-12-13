@@ -794,6 +794,48 @@ test('drags tickets across columns, clears cancelled drops, and leaves rejected 
     await expect(card.locator('.move-action')).toBeVisible();
 });
 
+test('orders tickets within columns, inserts cross-column drops, and remembers the order', async t => {
+    const second = '00000000-0000-0000-0000-000000000021';
+    const third = '00000000-0000-0000-0000-000000000022';
+    const { page, state } = await workspace(t, {
+        context: { viewport: { width: 1440, height: 900 } },
+        state: { tickets: [
+            { id: assignedId, title: 'First task', status: 'TODO', projectId },
+            { id: second, title: 'Second task', status: 'TODO', projectId },
+            { id: third, title: 'Third task', status: 'TODO', projectId },
+            { id: unassignedId, title: 'In progress task', status: 'DOING', projectId }
+        ] }
+    });
+    const card = id => page.locator('[data-ticket-id="' + id + '"]');
+    const order = () => page.locator('#todo-column .ticket').evaluateAll(cards => cards.map(item => item.dataset.ticketId));
+    const dropBefore = (id, target) => card(id).locator('.ticket-drag-handle')
+        .dragTo(card(target), { targetPosition: { x: 12, y: 6 } });
+
+    await dropBefore(third, assignedId);
+    await expect.poll(order).toEqual([third, assignedId, second]);
+    assert.deepEqual(state.writes, []);
+    await expect(page.locator('.is-dragging, .is-drop-before, .is-drop-after')).toHaveCount(0);
+
+    await dropBefore(unassignedId, assignedId);
+    await expect.poll(order).toEqual([third, unassignedId, assignedId, second]);
+    assert.equal(state.writes.length, 1);
+    assert.equal(state.writes[0].data.status, 'TODO');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('[data-lane="TODO"]').click();
+    await card(second).locator('.ticket-menu-trigger').click();
+    await card(second).getByRole('button', { name: 'Move up', exact: true }).click();
+    await expect.poll(order).toEqual([third, unassignedId, second, assignedId]);
+    await expect(card(second).locator('.ticket-menu-trigger')).toBeFocused();
+    assert.equal(state.writes.length, 1);
+
+    await page.reload();
+    await expect.poll(order).toEqual([third, unassignedId, second, assignedId]);
+    state.user = { id: 'user-2', email: 'another@example.com' };
+    await page.reload();
+    await expect.poll(order).toEqual([assignedId, unassignedId, second, third]);
+});
+
 test('search supports multiple words, literal punctuation, highlights and keyboard navigation', async t => {
     const { page, state } = await workspace(t);
     state.tickets[0].title = 'Review [draft] API <img src=x>';
@@ -2134,6 +2176,17 @@ test('keeps every Timesheets day and entry readable in a year-long range', async
     assert.equal(third.top, second.top);
     assert.ok(third.x > second.x);
     for (const day of [first, second, third]) assert.ok(day.bottom >= day.lastEntryBottom);
+    await entries.locator('.time-day').first().hover();
+    const scrollLeft = () => entries.evaluate(node => node.scrollLeft);
+    await page.mouse.wheel(0, 360);
+    await expect.poll(scrollLeft).toBeGreaterThan(0);
+    const afterWheelDown = await scrollLeft();
+    await page.mouse.wheel(0, -180);
+    await expect.poll(scrollLeft).toBeLessThan(afterWheelDown);
+    const afterWheelUp = await scrollLeft();
+    await page.mouse.wheel(180, 0);
+    await expect.poll(scrollLeft).toBeGreaterThan(afterWheelUp);
+
     await capture(page, 'timesheets-year-range');
     const lastEdit = entries.getByRole('button', { name: 'Edit time entry: Historical activity 838', exact: true });
     for (const width of [1920, 390]) {
@@ -2336,12 +2389,19 @@ test('keeps each context bar flush and scrolls dense content inside the viewport
             const scrollPane = label === 'Calendar' ? page.locator('#time-calendar-viewport')
                 : label === 'Projects' && width > 800 ? page.locator('#project-directory-panel')
                     : label === 'Timesheets' ? card : workspaceContent;
-            const moved = await scrollPane.evaluate(node => {
-                const before = node.scrollTop;
-                node.scrollTop = before ? 0 : node.scrollHeight;
-                return node.scrollTop !== before;
-            });
-            assert.equal(moved, true, `${label} should scroll at ${width}px`);
+            if (label === 'Timesheets') {
+                await scrollPane.evaluate(node => { node.scrollTop = 0; });
+                await scrollPane.hover();
+                await page.mouse.wheel(0, 400);
+                await expect.poll(() => scrollPane.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+            } else {
+                const moved = await scrollPane.evaluate(node => {
+                    const before = node.scrollTop;
+                    node.scrollTop = before ? 0 : node.scrollHeight;
+                    return node.scrollTop !== before;
+                });
+                assert.equal(moved, true, `${label} should scroll at ${width}px`);
+            }
             assert.equal(await page.evaluate(() => window.scrollY), 0);
             const pinned = await section.boundingBox();
             assert.ok(Math.abs(pinned.y - bar.height) <= 1);

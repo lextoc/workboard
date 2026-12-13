@@ -53,6 +53,8 @@ const mobileBoard = matchMedia('(max-width: 800px)');
 const ticketDragType = 'application/x-workboard-ticket';
 let draggedTicket = null;
 let dropColumn = null;
+let dropMarker = null;
+let dropEdge = null;
 const boardStatusOptions = document.querySelector('.board-status-options');
 const boardStatusButtons = new Map([...boardStatusOptions.querySelectorAll('button')]
     .map(control => [control.dataset.lane, control]));
@@ -112,6 +114,10 @@ function readDropdownPreferences() {
             filter: typeof saved.filter === 'string' ? saved.filter : 'all',
             managed: typeof saved.managed === 'string' ? saved.managed : '',
             boardLane: statuses.includes(saved.boardLane) ? saved.boardLane : statuses[0],
+            boardOrder: Object.fromEntries(statuses.flatMap(status => {
+                const ids = saved.boardOrder?.[status];
+                return Array.isArray(ids) ? [[status, [...new Set(ids.filter(id => typeof id === 'string'))]]] : [];
+            })),
             create: Object.fromEntries(statuses.flatMap(status =>
                 typeof saved.create?.[status] === 'string' ? [[status, saved.create[status]]] : []))
         };
@@ -628,19 +634,60 @@ mobileBoard.addEventListener('change', () => {
     }
 });
 
+function ticketCards(status) {
+    return board.querySelector('[data-status="' + status + '"] .cards');
+}
+
+function compareTicketOrder(status) {
+    const positions = new Map((dropdownPreferences.boardOrder?.[status] ?? []).map((id, index) => [id, index]));
+    return (left, right) => (positions.get(left) ?? positions.size) - (positions.get(right) ?? positions.size)
+        || (left < right ? -1 : Number(left > right));
+}
+
+function visibleLaneCards(cards) {
+    return [...cards.querySelectorAll('.ticket:not([hidden])')];
+}
+
+function setTicketPosition(id, status, beforeId) {
+    const card = cardFor(id);
+    const cards = ticketCards(status);
+    if (card?.parentElement !== cards) return false;
+    const target = beforeId ? cardFor(beforeId) : null;
+    const before = target?.parentElement === cards ? target : null;
+    const changed = before !== card && card.nextElementSibling !== before;
+    if (changed) cards.insertBefore(card, before);
+    dropdownPreferences.boardOrder ??= {};
+    dropdownPreferences.boardOrder[status] = [...cards.querySelectorAll(".ticket")].map(item => item.dataset.ticketId);
+    persistDropdownPreferences();
+    return changed;
+}
+
+function adjustTicketPosition(id, offset) {
+    if (!canMove(id)) return;
+    const card = cardFor(id);
+    const status = savedTickets.get(id).status;
+    const visible = visibleLaneCards(card.parentElement);
+    const index = visible.indexOf(card);
+    if (index < 0 || !visible[index + offset]) return;
+    const before = visible[index + (offset < 0 ? -1 : 2)]?.dataset.ticketId ?? null;
+    closeTicketMenus();
+    if (setTicketPosition(id, status, before)) showFeedback('Ticket moved ' + (offset < 0 ? 'up.' : 'down.'));
+    card.querySelector('.ticket-menu-trigger')?.focus();
+}
+
 function placeTicket(ticket, focusTarget, refreshFilters = true) {
     ticket = normalizeTicket(ticket);
     const id = String(ticket.id);
     savedTickets.set(id, ticket);
     const oldCard = cardFor(id);
     const card = ticketCard(ticket);
-    const cards = document.querySelector(`[data-status="${ticket.status}"] .cards`);
+    const cards = ticketCards(ticket.status);
     if (oldCard?.parentElement === cards) {
         oldCard.replaceWith(card);
     } else {
         oldCard?.remove();
-        const next = [...cards.querySelectorAll('.ticket')]
-            .find(item => item.dataset.ticketId > id);
+        const compare = compareTicketOrder(ticket.status);
+        const next = [...cards.querySelectorAll(".ticket")].find(item => compare(id, item.dataset.ticketId) < 0);
         cards.insertBefore(card, next ?? null);
     }
     if (refreshFilters) {
@@ -734,11 +781,12 @@ function canMove(id, status = null) {
         && (status === null || ticket.status !== status);
 }
 
-function moveTicket(id, status) {
+function moveTicket(id, status, beforeId) {
     if (!canMove(id, status)) return;
     runCard(id, async () => {
         await saveTicket(id, { status });
         const saved = savedTickets.get(id);
+        if (beforeId !== undefined && saved?.status === status) setTicketPosition(id, status, beforeId);
         if (mobileBoard.matches && saved?.status === status && matchesView(saved)) {
             selectBoardLane(status, true);
             cardFor(id)?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
@@ -753,10 +801,34 @@ function highlightDropColumn(column) {
     dropColumn?.classList.add('is-drop-target');
 }
 
+function getDropPosition(event) {
+    const column = event.target.closest('.column');
+    if (!column || !canMove(draggedTicket.dataset.ticketId)) return null;
+    const status = column.dataset.status;
+    const cards = ticketCards(status);
+    const candidates = visibleLaneCards(cards).filter(card => card !== draggedTicket);
+    const before = candidates.find(card => {
+        const { top, height } = card.getBoundingClientRect();
+        return event.clientY < top + height / 2;
+    });
+    return { column, status, before, marker: before ?? candidates.at(-1), edge: before ? 'before' : 'after' };
+}
+
+function highlightDropPosition(position) {
+    highlightDropColumn(position?.column ?? null);
+    const marker = position?.marker ?? null;
+    const edge = position?.edge ?? null;
+    if (marker === dropMarker && edge === dropEdge) return;
+    dropMarker?.classList.remove('is-drop-before', 'is-drop-after');
+    dropMarker = marker;
+    dropEdge = edge;
+    if (dropMarker) dropMarker.classList.add('is-drop-' + dropEdge);
+}
+
 function clearTicketDrag() {
     draggedTicket?.classList.remove('is-dragging');
     draggedTicket = null;
-    highlightDropColumn(null);
+    highlightDropPosition(null);
 }
 
 board.addEventListener('dragstart', event => {
@@ -781,20 +853,16 @@ board.addEventListener('dragstart', event => {
 
 board.addEventListener('dragover', event => {
     if (!draggedTicket) return;
-    const column = event.target.closest('.column');
-    const status = column?.dataset.status;
-    if (!status || !canMove(draggedTicket.dataset.ticketId, status)) {
-        highlightDropColumn(null);
-        return;
-    }
+    const position = getDropPosition(event);
+    highlightDropPosition(position);
+    if (!position) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
-    highlightDropColumn(column);
 });
 
 board.addEventListener('dragleave', event => {
     if (dropColumn?.contains(event.target) && !dropColumn.contains(event.relatedTarget)) {
-        highlightDropColumn(null);
+        highlightDropPosition(null);
     }
 });
 
@@ -802,9 +870,20 @@ board.addEventListener('drop', event => {
     if (!draggedTicket) return;
     event.preventDefault();
     const id = draggedTicket.dataset.ticketId;
-    const status = event.target.closest('.column')?.dataset.status;
+    const position = getDropPosition(event);
     clearTicketDrag();
-    if (status && event.dataTransfer.getData(ticketDragType) === id) moveTicket(id, status);
+    if (!position || event.dataTransfer.getData(ticketDragType) !== id) return;
+
+    const { status, before } = position;
+    const beforeId = before?.dataset.ticketId ?? null;
+    if (savedTickets.get(id).status !== status) {
+        moveTicket(id, status, beforeId);
+    } else {
+        const visible = visibleLaneCards(ticketCards(status));
+        const card = cardFor(id);
+        if ((visible[visible.indexOf(card) + 1] ?? null) === (before ?? null)) return;
+        if (setTicketPosition(id, status, beforeId)) showFeedback('Ticket order updated.');
+    }
 });
 
 board.addEventListener('dragend', clearTicketDrag);
@@ -967,11 +1046,21 @@ function ticketCard(ticket) {
         trigger.setAttribute('aria-expanded', 'false');
     };
     trigger.addEventListener('close-ticket-menu', closeMenu);
+    const orderActions = [-1, 1].map(offset => {
+        const label = offset < 0 ? 'Move up' : 'Move down';
+        const control = actionButton(label, offset < 0 ? 'up' : 'down', 'quiet ticket-order-action');
+        control.addEventListener('click', () => adjustTicketPosition(id, offset));
+        return control;
+    });
     const openMenu = (point = null) => {
         clearTimeout(hoverTimer);
         clearTimeout(leaveTimer);
         if (!trigger.getClientRects().length || refreshing || pendingTickets.has(id) || editingTickets.has(id)) return false;
         closeTicketMenus(trigger);
+        const lane = visibleLaneCards(card.parentElement);
+        const index = lane.indexOf(card);
+        orderActions[0].hidden = index <= 0;
+        orderActions[1].hidden = index < 0 || index === lane.length - 1;
         if (!isMenuOpen()) panel.showPopover();
         if (point) positionContextPanel(panel, point);
         else positionPickerPanel(trigger, panel, { minWidth: 240, maxHeight: 420, alignEnd: true });
@@ -980,7 +1069,7 @@ function ticketCard(ticket) {
     };
     const rename = actionButton('Rename ticket', 'edit', 'quiet ticket-rename-action');
     rename.addEventListener('click', () => openInlineEditor(id, 'title'));
-    panel.append(rename);
+    panel.append(rename, ...orderActions);
     bindItemContext(card, title, point => {
         if (!openMenu(point)) return false;
         rename.focus({ preventScroll: true });
@@ -1115,10 +1204,12 @@ function replaceBoardTickets(tickets) {
     if (!editingTickets.size) {
         savedTickets.clear();
         normalized.forEach(ticket => savedTickets.set(String(ticket.id), ticket));
-        const lanes = new Map(statuses.map(status => [status, document.createDocumentFragment()]));
-        normalized.forEach(ticket => lanes.get(ticket.status).append(ticketCard(ticket)));
-        for (const [status, fragment] of lanes) {
-            document.querySelector(`[data-status="${status}"] .cards`).replaceChildren(fragment);
+        for (const status of statuses) {
+            const compare = compareTicketOrder(status);
+            const cards = normalized.filter(ticket => ticket.status === status)
+                .sort((left, right) => compare(String(left.id), String(right.id)))
+                .map(ticketCard);
+            ticketCards(status).replaceChildren(...cards);
         }
         return;
     }

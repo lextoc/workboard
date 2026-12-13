@@ -895,6 +895,20 @@ function createTimesheets({ api, searchApi, findTicket, updateTicket, getTicketU
         void reload();
     }
 
+    list.addEventListener('wheel', event => {
+        if (!event.cancelable || event.ctrlKey || event.shiftKey) return;
+
+        const mode = event.deltaMode;
+        if (Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+
+        const before = list.scrollLeft;
+        const scale = mode === WheelEvent.DOM_DELTA_PAGE ? list.clientWidth
+            : mode === WheelEvent.DOM_DELTA_LINE ? parseFloat(getComputedStyle(list).lineHeight) || 16
+                : 1;
+        list.scrollLeft += event.deltaY * scale;
+        if (list.scrollLeft !== before) event.preventDefault();
+    }, { passive: false });
+
     document.querySelector('#previous-time-range').addEventListener('click', () => stepRange(-1));
     document.querySelector('#next-time-range').addEventListener('click', () => stepRange(1));
     document.querySelector('#current-time-day').addEventListener('click', () => {
