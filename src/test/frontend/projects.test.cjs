@@ -18,7 +18,7 @@ before(async () => {
     server = http.createServer(async (request, response) => {
         const files = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css',
             '/icons.js': 'icons.js', '/icons.svg': 'icons.svg', '/picker.js': 'picker.js', '/date-picker.js': 'date-picker.js', '/timesheets.js': 'timesheets.js', '/timesheet-export.js': 'timesheet-export.js', '/calendar.js': 'calendar.js',
-            '/calendar.css': 'calendar.css', '/statistics.css': 'statistics.css', '/statistics.js': 'statistics.js', '/ticket-links.js': 'ticket-links.js', '/command-palette.js': 'command-palette.js', '/favicon.svg': 'favicon.svg', '/auth-workspace.webp': 'auth-workspace.webp' };
+            '/calendar.css': 'calendar.css', '/statistics.css': 'statistics.css', '/statistics.js': 'statistics.js', '/ticket-links.js': 'ticket-links.js', '/command-palette.js': 'command-palette.js', '/favicon.svg': 'favicon.svg', '/auth-workspace.webp': 'auth-workspace.webp', '/project-tickets.js': 'project-tickets.js' };
         const file = files[new URL(request.url, 'http://localhost').pathname];
         if (!file) {
             response.writeHead(404).end();
@@ -151,6 +151,11 @@ async function workspace(t, options = {}) {
             const end = Date.parse(url.searchParams.get('end'));
             return reply((state.timeEntries ?? []).filter(entry => Date.parse(entry.startTime) < end && Date.parse(entry.endTime) > start));
         }
+        if (resource === 'time-entries' && method === 'POST') {
+            const entry = { ...data, id: 'new-editor-entry', version: 0 };
+            (state.timeEntries ??= []).push(entry);
+            return reply(entry, 201);
+        }
         if (resource === 'time-entries' && method === 'DELETE') {
             const entry = (state.timeEntries ?? []).find(item => item.id === id);
             if (String(entry?.version) !== url.searchParams.get('version')) return reply({ message: 'Stale entry.' }, 409);
@@ -159,6 +164,20 @@ async function workspace(t, options = {}) {
         }
         if (resource === 'tickets') {
             const lookupTickets = [...state.tickets, ...(state.historicalTickets ?? [])];
+            if (method === 'GET' && !id && url.searchParams.has('page')) {
+                const project = url.searchParams.get('projectId');
+                const status = url.searchParams.get('status');
+                const query = (url.searchParams.get('q') ?? '').toLowerCase();
+                const matching = lookupTickets.filter(ticket => ticket.projectId === project
+                    && (!status || ticket.status === status)
+                    && [ticket.title, ticket.externalTicketNumber].some(value => value?.toLowerCase().includes(query)));
+                const size = Number(url.searchParams.get('pageSize'));
+                const currentPage = Math.min(Number(url.searchParams.get('page')), Math.max(1, Math.ceil(matching.length / size)));
+                return route.fulfill({
+                    json: matching.slice((currentPage - 1) * size, currentPage * size).map(ticketResponse),
+                    headers: { 'X-Page': String(currentPage), 'X-Total-Count': String(matching.length) }
+                });
+            }
             if (method === 'GET' && id === 'time-totals') return reply([]);
             if (method === 'GET' && id === 'lookup') {
                 const search = (url.searchParams.get('q') ?? '').toLowerCase();
@@ -192,7 +211,12 @@ async function workspace(t, options = {}) {
                 return reply({ ...ticket, project: state.projects.find(project => project.id === ticket.projectId) ?? null });
             }
             if (method === 'DELETE') {
+                if (state.ticketDeleteGate) await state.ticketDeleteGate;
+                if ((state.timeEntries ?? []).some(entry => entry.ticketId === id)) {
+                    return reply({ message: 'A ticket with logged time cannot be deleted.' }, 409);
+                }
                 state.tickets = state.tickets.filter(item => item.id !== id);
+                if (state.historicalTickets) state.historicalTickets = state.historicalTickets.filter(item => item.id !== id);
                 return route.fulfill({ status: 204 });
             }
         }
@@ -222,7 +246,7 @@ async function choose(picker, value) {
 async function openLaneCreation(page, status) {
     await page.locator(`[data-status="${status}"] .lane-create`).click();
     await expect(page.getByRole('dialog', { name: 'New ticket' })).toBeVisible();
-    await expect(page.locator('#new-ticket-status')).toHaveJSProperty('value', status);
+    await expect(page.locator('#new-ticket-status input:checked')).toHaveValue(status);
 }
 
 async function expectLaneProject(page, status, project) {
@@ -325,7 +349,7 @@ test('creates a ticket in the selected project and preserves assignment during t
     await choose(page.locator('#project-filter'), projectId);
     const columnAdd = page.getByRole('button', { name: 'Add a ticket to In progress' });
     await columnAdd.press('Enter');
-    await expect(page.locator('#new-ticket-status')).toHaveJSProperty('value', 'DOING');
+    await expect(page.locator('#new-ticket-status input:checked')).toHaveValue('DOING');
     await expect(page.locator('#new-ticket-title')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.locator('#new-ticket-dialog')).toBeHidden();
@@ -369,7 +393,8 @@ test('creates and renames projects and keeps the saved project selected', async 
     await chooseManagedProject(page, '');
     await page.locator('#project-name').fill('');
     await page.locator('#save-project').click();
-    await expect(page.locator('#project-feedback')).toContainText('Project name cannot be blank.');
+    await expect(page.locator('#project-name')).toHaveAccessibleDescription('Project name cannot be blank.');
+    await expect(page.locator('#project-name')).toBeFocused();
     await page.locator('#project-name').fill('New project');
     await page.locator('#save-project').click();
     await expect(page.locator('#project-feedback')).toContainText('Project created.');
@@ -389,12 +414,15 @@ test('creates and renames projects and keeps the saved project selected', async 
 
 test('opens Projects as a page and restores it from the workspace history', async t => {
     const { page } = await workspace(t, { context: { viewport: { width: 1440, height: 900 } } });
-    const projects = page.getByRole('button', { name: 'Projects', exact: true });
+    const projects = page.getByRole('link', { name: 'Projects', exact: true });
+    await expect(projects).toHaveAttribute('href', '#projects');
+    await expect(page.getByRole('link', { name: 'Board', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(projects).toBeVisible();
     await expect(page.locator('#workspace-rail #refresh')).toHaveCount(0);
     await projects.click();
     const projectsPage = page.getByRole('region', { name: 'Projects', exact: true });
     await expect(page).toHaveURL(/#projects$/);
+    await expect(projects).toHaveAttribute('aria-current', 'page');
     await expect(projectsPage.getByRole('heading', { name: 'Projects', exact: true })).toBeFocused();
     await expect(projectsPage.getByRole('button', { name: 'Refresh projects' })).toBeVisible();
     await chooseManagedProject(page, projectId);
@@ -423,6 +451,55 @@ test('opens Projects as a page and restores it from the workspace history', asyn
     await expect(page.locator('#time-project-filter')).toHaveJSProperty('value', projectId);
 });
 
+test('opens a project ticket directory, filters historical tickets and reports partial bulk deletion', async t => {
+    let finishDeletes;
+    const ticketDeleteGate = new Promise(resolve => { finishDeletes = resolve; });
+    t.after(finishDeletes);
+    const archived = Array.from({ length: 25 }, (_, index) => ({
+        id: '00000000-0000-0000-0000-' + String(index + 300).padStart(12, '0'),
+        title: 'Archived task ' + (index + 1), status: 'DONE', blocked: false, projectId,
+        externalTicketNumber: 'ARCH-' + (index + 1)
+    }));
+    const { page, state } = await workspace(t, {
+        state: { historicalTickets: archived, ticketDeleteGate,
+            timeEntries: [{ id: 'protected-log', ticketId: archived[24].id, projectId, activityTitle: 'Protected',
+                startTime: '2026-02-04T09:00:00Z', endTime: '2026-02-04T10:00:00Z' }] }
+    });
+    await chooseWorkspace(page, '#manage-projects');
+    await chooseManagedProject(page, projectId);
+    await page.getByRole('link', { name: 'View tickets' }).click();
+    await expect(page).toHaveURL(new RegExp('#tickets\\?project=' + projectId));
+    const view = page.getByRole('region', { name: 'Tickets', exact: true });
+    await expect(view.getByRole('heading', { name: 'Tickets' })).toBeFocused();
+    await expect(view.getByText('1–25 of 26 tickets')).toBeVisible();
+    await view.getByRole('checkbox', { name: 'Select Assigned task', exact: true }).check();
+    await view.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(view.getByText('26 of 26 tickets')).toBeVisible();
+    await view.getByRole('checkbox', { name: /Select ARCH-25/ }).check();
+    await expect(view.getByText('2 selected')).toBeVisible();
+    await view.getByRole('button', { name: 'Delete selected' }).click();
+    const confirmation = page.getByRole('dialog', { name: 'Delete 2 tickets?' });
+    await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    assert.equal(state.writes.length, 0);
+    await confirmation.getByRole('button', { name: 'Delete 2 tickets', exact: true }).click();
+    await expect(view.getByRole('progressbar')).toHaveAttribute('max', '2');
+    await expect(view.getByRole('button', { name: 'Delete selected' })).toBeDisabled();
+    await expect.poll(() => state.writes.length).toBe(2);
+    finishDeletes();
+    await expect(view.getByText('1 deleted · 1 could not be deleted')).toBeVisible();
+    await expect(view.getByText(/A ticket with logged time cannot be deleted/)).toBeVisible();
+    await expect(view.getByText('1 selected')).toBeVisible();
+    await expect(view.getByText('1–25 of 25 tickets')).toBeVisible();
+    assert.deepEqual(state.writes.map(write => [write.id, write.method]).sort(),
+        [[assignedId, 'DELETE'], [archived[24].id, 'DELETE']].sort());
+
+    await view.getByRole('radio', { name: 'Done', exact: true }).check();
+    await view.getByRole('searchbox', { name: 'Search tickets' }).fill('ARCH-25');
+    await expect(view.getByText('1 of 1 ticket')).toBeVisible();
+    await view.getByRole('button', { name: 'Archived task 25', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Time history' }).getByRole('heading', { name: 'Archived task 25' })).toBeVisible();
+});
+
 test('shows project validation and missing-project errors and preserves input for retry', async t => {
     const { page, state } = await workspace(t);
     await chooseWorkspace(page, '#manage-projects');
@@ -431,7 +508,8 @@ test('shows project validation and missing-project errors and preserves input fo
         for (const name of ['   ', 'x'.repeat(201)]) {
             await page.locator('#project-name').fill(name);
             await page.locator('#save-project').click();
-            await expect(page.locator('#project-feedback')).toContainText('HTTP 400');
+            await expect(page.locator('#project-name')).toHaveAccessibleDescription(/Project name cannot/);
+            assert.equal(state.writes.length, 0);
             await expect(page.locator('#project-name')).toHaveValue(name);
             await expect(page.locator('#save-project')).toBeEnabled();
         }
@@ -1078,8 +1156,13 @@ test('creates a ticket from the board toolbar with the active project and chosen
     const title = dialog.getByLabel('Ticket title');
     await expect(title).toBeFocused();
     await expect(dialog.locator('#new-ticket-project')).toHaveJSProperty('value', projectId);
+    await dialog.getByRole('button', { name: 'Create ticket' }).click();
+    await expect(title).toHaveAccessibleDescription('Ticket title cannot be blank.');
+    await expect(title).toBeFocused();
+    assert.equal(state.writes.length, 0);
     await title.fill('Follow up on the release');
-    await choose(dialog.locator('#new-ticket-status'), 'DOING');
+    await expect(title).not.toHaveAttribute('aria-invalid', 'true');
+    await dialog.getByRole('radio', { name: 'In progress' }).check();
     await capture(page, 'quick-ticket-composer');
     await dialog.getByRole('button', { name: 'Create ticket' }).click();
     await expect(dialog).toBeHidden();
@@ -1091,7 +1174,7 @@ test('creates a ticket from the board toolbar with the active project and chosen
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('group', { name: 'Board status' }).getByRole('button', { name: /^Done,/ }).click();
     await page.getByRole('button', { name: 'New ticket in Done' }).click();
-    await expect(dialog.locator('#new-ticket-status')).toHaveJSProperty('value', 'DONE');
+    await expect(dialog.locator('#new-ticket-status input:checked')).toHaveValue('DONE');
     await expect(dialog.locator('#new-ticket-project')).toHaveJSProperty('value', projectId);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
 });
@@ -1361,7 +1444,7 @@ test('edits ticket status and blocking from a mobile calendar entry, then return
     const editTicket = editor.getByRole('button', { name: 'Edit ticket', exact: true });
     await editTicket.click();
     const history = page.getByRole('dialog', { name: 'Time history' });
-    await choose(history.locator('#history-ticket-status'), 'DOING');
+    await history.getByRole('radio', { name: 'In progress' }).check();
     await history.getByRole('button', { name: 'Blocked', exact: true }).click();
     await history.getByRole('button', { name: 'Save ticket', exact: true }).click();
     await expect(history.getByText('Enter a blocking reason.')).toBeVisible();
@@ -1435,10 +1518,94 @@ test('right-clicks a board ticket to rename it using the existing actions panel'
     await expect(rename).toBeFocused();
     await rename.click();
     const editor = card.locator('textarea[name="title"]');
+    await editor.fill('');
+    await card.getByRole('button', { name: /Save title for ticket/ }).click();
+    await expect(editor).toHaveAccessibleDescription(/Ticket title cannot be blank/);
+    await expect(editor).toBeFocused();
     await editor.fill('Renamed from context menu');
     await card.getByRole('button', { name: /Save title for ticket/ }).click();
     await expect(card).toContainText('Renamed from context menu');
     assert.equal(state.tickets.find(ticket => ticket.id === assignedId).title, 'Renamed from context menu');
+});
+
+test('picks a day, previews logged time, and saves an entry using a dragged slot', async t => {
+    const { page, state } = await workspace(t, {
+        now: '2026-02-04T09:00:00Z',
+        context: { timezoneId: 'UTC', viewport: { width: 1440, height: 900 } },
+        state: { timeEntries: [
+            { id: 'first-day', projectId, activityTitle: 'First day meeting',
+                startTime: '2026-02-04T09:00:00Z', endTime: '2026-02-04T10:00:00Z' },
+            { id: 'second-day', projectId: otherProjectId, activityTitle: 'Other project meeting',
+                startTime: '2026-02-05T09:00:00Z', endTime: '2026-02-05T10:00:00Z' }
+        ] }
+    });
+    await chooseWorkspace(page, '#show-timesheets');
+    await page.getByRole('button', { name: 'New entry', exact: true }).click();
+    const editor = page.getByRole('dialog', { name: 'New time entry' });
+    const timeline = editor.getByRole('region', { name: 'Visible time entries for the selected day' });
+    await expect(timeline.getByText('First day meeting')).toBeVisible();
+    const exactTimes = editor.locator('#entry-exact-times');
+    await expect(exactTimes).not.toHaveAttribute('open', '');
+    await editor.getByRole('button', { name: 'Next day' }).click();
+    await expect(editor.getByRole('textbox', { name: 'Choose day', exact: true })).toHaveValue('2026-02-05');
+    await expect(timeline.getByText('Other project meeting')).toBeVisible();
+    await expect(timeline.getByText('First day meeting')).toHaveCount(0);
+    await expect(timeline).toHaveAttribute('aria-busy', 'false');
+    await capture(page, 'entry-planner-desktop');
+
+    const column = await timeline.locator('.calendar-timed-day').boundingBox();
+    const x = column.x + column.width / 2;
+    await page.mouse.move(x, column.y + (10.5 + 0.1) / 24 * column.height);
+    await page.mouse.down();
+    await page.mouse.move(x, column.y + (11 + 0.1) / 24 * column.height, { steps: 6 });
+    await page.mouse.up();
+    await editor.getByText('Exact dates and times', { exact: true }).click();
+    await expect(editor.getByRole('textbox', { name: 'Start date', exact: true })).toHaveValue('2026-02-05');
+    await expect(editor.getByRole('textbox', { name: 'Start time', exact: true })).toHaveValue('10:30');
+    await expect(editor.getByRole('textbox', { name: 'End time', exact: true })).toHaveValue('11:15');
+    assert.equal(state.writes.length, 0);
+
+    await editor.getByRole('textbox', { name: 'Activity title' }).fill('Planned work');
+    await choose(editor.locator('#entry-project'), projectId);
+    await editor.getByRole('button', { name: 'Save entry' }).click();
+    await expect(editor).toBeHidden();
+    assert.deepEqual(state.writes[0].data, { projectId, activityTitle: 'Planned work', description: null,
+        startTime: '2026-02-05T10:30:00.000Z', endTime: '2026-02-05T11:15:00.000Z' });
+});
+
+test('clears only the Timesheets project filter and associates entry errors with their fields', async t => {
+    const { page, state } = await workspace(t, {
+        now: '2026-02-04T12:00:00Z',
+        context: { timezoneId: 'UTC', viewport: { width: 1440, height: 900 } },
+        state: { timeEntries: [{ id: 'report-log', projectId, ticketId: null,
+            activityTitle: 'Investigate report', startTime: '2026-02-04T09:00:00Z', endTime: '2026-02-04T10:00:00Z' }] }
+    });
+    await chooseWorkspace(page, '#show-timesheets');
+    const options = page.getByRole('button', { name: /^Timesheets options/ });
+    await options.click();
+    const search = page.locator('#time-calendar-search');
+    await search.fill('Investigate');
+    await choose(page.locator('#time-project-filter'), otherProjectId);
+    await options.click();
+    await page.getByRole('button', { name: 'Clear project filter', exact: true }).click();
+    await expect(search).toHaveValue('Investigate');
+    await expect(page.locator('#time-project-filter')).toHaveJSProperty('value', '');
+    await expect(page.getByText('Investigate report', { exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'New entry', exact: true }).click();
+    const editor = page.getByRole('dialog', { name: 'New time entry' });
+    const title = editor.getByRole('textbox', { name: 'Activity title' });
+    const start = editor.getByRole('textbox', { name: 'Start date', exact: true });
+    await editor.getByText('Exact dates and times', { exact: true }).click();
+    await start.fill('invalid');
+    await editor.getByRole('button', { name: 'Save entry' }).click();
+    await expect(title).toBeFocused();
+    await expect(title).toHaveAccessibleDescription('Activity title cannot be blank.');
+    await expect(start).toHaveAccessibleDescription(/Enter a start date in YYYY-MM-DD format/);
+    assert.equal(state.writes.length, 0);
+    await title.fill('A new activity');
+    await expect(title).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(start).toHaveAttribute('aria-invalid', 'true');
 });
 
 test('opens the command palette with Ctrl+K from Timesheets and restores the previous focus on close', async t => {

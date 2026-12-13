@@ -29,6 +29,8 @@ import java.util.UUID;
 @Authenticated
 public class TicketResource {
     private static final int LOOKUP_LIMIT = 50;
+    private static final int DEFAULT_PAGE_SIZE = 25;
+    private static final int MAX_PAGE_SIZE = 100;
 
     @Inject
     EntityManager entityManager;
@@ -49,20 +51,79 @@ public class TicketResource {
     }
 
     @GET
-    public List<TicketResponse> getTickets() {
-        return entityManager.createQuery("""
-            SELECT t FROM Ticket t
-            WHERE t.owner.id = :userId
-              AND (t.status <> :done OR t.updatedAt >= :cutoff)
-            ORDER BY t.id ASC
-            """, Ticket.class)
-                    .setParameter("userId", currentUser.id())
-                    .setParameter("done", TicketStatus.DONE)
-                    .setParameter("cutoff", boardCutoff())
-                    .getResultList()
-                    .stream()
-                    .map(TicketResponse::from)
-                    .toList();
+    public Response getTickets(
+            @QueryParam("projectId") String projectFilter,
+            @QueryParam("q") String query,
+            @QueryParam("status") String status,
+            @QueryParam("includeOlderDone") boolean includeOlderDone,
+            @QueryParam("page") String page,
+            @QueryParam("pageSize") String pageSize
+    ) {
+        UUID ownerId = currentUser.id();
+        UUID projectId = projectFilter == null ? null : requireOwnedProjectId(projectFilter, ownerId);
+        TicketStatus selectedStatus = parseStatus(status);
+        boolean paginated = page != null || pageSize != null;
+        int size = pageSize == null ? DEFAULT_PAGE_SIZE : positiveInt(pageSize, MAX_PAGE_SIZE, "Page size");
+        int requestedPage = page == null ? 1 : positiveInt(page, Integer.MAX_VALUE / size, "Page");
+        String search = query == null ? "" : query.strip();
+
+        var where = new StringBuilder(" FROM Ticket t WHERE t.owner.id = :ownerId");
+        Map<String, Object> parameters = new LinkedHashMap<>();
+        parameters.put("ownerId", ownerId);
+        if (!includeOlderDone) {
+            where.append(" AND (t.status <> :done OR t.updatedAt >= :cutoff)");
+            parameters.put("done", TicketStatus.DONE);
+            parameters.put("cutoff", boardCutoff());
+        }
+        if (projectId != null) {
+            where.append(" AND t.project.id = :projectId");
+            parameters.put("projectId", projectId);
+        }
+        if (selectedStatus != null) {
+            where.append(" AND t.status = :status");
+            parameters.put("status", selectedStatus);
+        }
+        if (!search.isEmpty()) {
+            where.append(" AND (LOCATE(LOWER(:search), LOWER(t.title)) > 0 OR LOCATE(:number, t.externalTicketNumber) > 0)");
+            parameters.put("search", search);
+            parameters.put("number", ExternalTicketNumber.normalize(search));
+        }
+
+        String order = paginated ? " ORDER BY t.updatedAt DESC, t.id ASC" : " ORDER BY t.id ASC";
+        var tickets = entityManager.createQuery("SELECT t" + where + order, Ticket.class);
+        parameters.forEach(tickets::setParameter);
+        if (!paginated) return Response.ok(tickets.getResultList().stream().map(TicketResponse::from).toList()).build();
+
+        var count = entityManager.createQuery("SELECT COUNT(t)" + where, Long.class);
+        parameters.forEach(count::setParameter);
+        long total = count.getSingleResult();
+        long lastPage = Math.max(1, (total + size - 1) / size);
+        int currentPage = (int) Math.min(requestedPage, lastPage);
+        var results = tickets.setFirstResult((currentPage - 1) * size)
+                .setMaxResults(size).getResultList().stream().map(TicketResponse::from).toList();
+        return Response.ok(results)
+                .header("X-Total-Count", total)
+                .header("X-Page", currentPage)
+                .header("X-Page-Size", size)
+                .build();
+    }
+
+    private int positiveInt(String value, int max, String label) {
+        try {
+            int parsed = Integer.parseInt(value);
+            if (parsed >= 1 && parsed <= max) return parsed;
+        } catch (NumberFormatException ignored) {
+        }
+        throw badRequest(label + " must be an integer between 1 and " + max + ".");
+    }
+
+    private TicketStatus parseStatus(String value) {
+        if (value == null) return null;
+        try {
+            return TicketStatus.valueOf(value);
+        } catch (IllegalArgumentException failure) {
+            throw badRequest("Status must be TODO, DOING, or DONE.");
+        }
     }
 
     @GET
@@ -127,28 +188,8 @@ public class TicketResource {
             @QueryParam("projectId") String projectId,
             @QueryParam("q") String query
     ) {
-        UUID selectedProject;
-        try {
-            selectedProject = UUID.fromString(projectId == null ? "" : projectId);
-        } catch (IllegalArgumentException failure) {
-            throw badRequest("Project ID must be a UUID.");
-        }
-        if (!selectedProject.toString().equalsIgnoreCase(projectId)) {
-            throw badRequest("Project ID must be a UUID.");
-        }
-
         UUID ownerId = currentUser.id();
-        UUID ownedProject = entityManager.createQuery("""
-            SELECT p.id FROM Project p
-            WHERE p.id = :projectId AND p.owner.id = :ownerId
-            """, UUID.class)
-                .setParameter("projectId", selectedProject)
-                .setParameter("ownerId", ownerId)
-                .getSingleResultOrNull();
-        if (ownedProject == null) {
-            throw new NotFoundException("Project not found.");
-        }
-
+        UUID selectedProject = requireOwnedProjectId(projectId, ownerId);
         String search = query == null ? "" : query.strip();
         return entityManager.createQuery("""
             SELECT new be.alexanderclaes.workboard.ticket.TicketLookupResponse(
@@ -167,6 +208,31 @@ public class TicketResource {
                 .setParameter("number", ExternalTicketNumber.normalize(search))
                 .setMaxResults(LOOKUP_LIMIT)
                 .getResultList();
+    }
+
+    private UUID requireOwnedProjectId(String projectId, UUID ownerId) {
+        UUID selectedProject;
+        try {
+            selectedProject = UUID.fromString(projectId == null ? "" : projectId);
+        } catch (IllegalArgumentException failure) {
+            throw badRequest("Project ID must be a UUID.");
+        }
+        if (!selectedProject.toString().equalsIgnoreCase(projectId)) {
+            throw badRequest("Project ID must be a UUID.");
+        }
+
+        UUID ownedProject = entityManager.createQuery("""
+            SELECT p.id FROM Project p
+            WHERE p.id = :projectId AND p.owner.id = :ownerId
+            """, UUID.class)
+                .setParameter("projectId", selectedProject)
+                .setParameter("ownerId", ownerId)
+                .getSingleResultOrNull();
+        if (ownedProject == null) {
+            throw new NotFoundException("Project not found.");
+        }
+
+        return ownedProject;
     }
 
     @GET

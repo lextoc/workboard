@@ -2,7 +2,6 @@ const feedback = document.querySelector('#feedback');
 const refreshButton = document.querySelector('#refresh');
 const projectFilter = document.querySelector('#project-filter');
 const boardFilterStatus = document.querySelector('#board-filter-status');
-const manageProjectsButton = document.querySelector('#manage-projects');
 const projectNotice = document.querySelector('#project-notice');
 const projectsView = document.querySelector('#projects-view');
 const projectsLayout = document.querySelector('.projects-layout');
@@ -17,6 +16,7 @@ const backToProjects = document.querySelector('#back-to-projects');
 const projectDeleteSettings = document.querySelector('#project-delete-settings');
 const projectCount = document.querySelector('#managed-project-count');
 const projectOverview = document.querySelector('#project-overview');
+const openProjectTickets = document.querySelector('#open-project-tickets');
 const projectDeleteNote = document.querySelector('#project-delete-note');
 const projectDetailHeading = document.querySelector('#project-detail-heading');
 const openProjectBoard = document.querySelector('#open-project-board');
@@ -59,11 +59,8 @@ const boardStatusButtons = new Map([...boardStatusOptions.querySelectorAll('butt
 const newMobileTicket = document.querySelector('#new-mobile-ticket');
 const boardStatusLabels = { TODO: 'To do', DOING: 'In progress', DONE: 'Done' };
 const timesheetsView = document.querySelector('#timesheets-view');
-const showBoardButton = document.querySelector('#show-board');
-const showTimesheetsButton = document.querySelector('#show-timesheets');
-const showCalendarButton = document.querySelector('#show-calendar');
-const showStatisticsButton = document.querySelector('#show-statistics');
-const showExportButton = document.querySelector('#show-export');
+const projectTicketsView = document.querySelector('#project-tickets-view');
+const workspaceLinks = [...document.querySelectorAll('[data-workspace-page]')];
 const exportView = document.querySelector('#export-view');
 const statisticsView = document.querySelector('#statistics-view');
 const paletteTrigger = document.querySelector('#open-command-palette');
@@ -170,6 +167,36 @@ function actionButton(text, iconName, className, label) {
     return control;
 }
 
+function textFieldError(field, label, maxLength = 200) {
+    if (!field.value.trim()) return label + ' cannot be blank.';
+    if (field.value.length > maxLength) return label + ' cannot exceed ' + maxLength + ' characters.';
+    return '';
+}
+
+function setFieldError(field, message) {
+    const id = field.id + '-error';
+    const descriptions = (field.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(value => value && value !== id);
+    let error = document.getElementById(id);
+    if (message) {
+        if (!error) {
+            error = element('p', 'field-error');
+            error.id = id;
+            const dateGroup = field.closest('.entry-datetime');
+            if (dateGroup) dateGroup.append(error);
+            else (field.closest('.project-name-controls') ?? field).after(error);
+        }
+        error.textContent = message;
+        descriptions.push(id);
+        field.setAttribute('aria-invalid', 'true');
+    } else {
+        error?.remove();
+        field.removeAttribute('aria-invalid');
+    }
+    if (descriptions.length) field.setAttribute('aria-describedby', descriptions.join(' '));
+    else field.removeAttribute('aria-describedby');
+    return Boolean(message);
+}
+
 function showFeedback(message, error = false) {
     feedback.textContent = message;
     feedback.classList.toggle('error', error);
@@ -223,6 +250,7 @@ function apiErrorMessage(response, data, body) {
 
 async function api(path = '', options = {}, resource = 'tickets') {
     const generation = sessionGeneration;
+    const { includeHeaders, ...fetchOptions } = options;
     const method = (options.method ?? 'GET').toUpperCase();
     const headers = new Headers(options.headers);
     headers.set('Accept', 'application/json');
@@ -231,7 +259,7 @@ async function api(path = '', options = {}, resource = 'tickets') {
     let body;
     try {
         response = await fetch(`/api/${resource}${path}`, {
-            ...options,
+            ...fetchOptions,
             method,
             credentials: 'same-origin',
             headers
@@ -260,7 +288,7 @@ async function api(path = '', options = {}, resource = 'tickets') {
     if (body && data === null && response.status !== 204) {
         throw new Error('The server returned an unexpected response. Refresh to check the saved state.');
     }
-    return data;
+    return includeHeaders ? { data, headers: response.headers } : data;
 }
 
 function cardFor(id) {
@@ -268,21 +296,19 @@ function cardFor(id) {
 }
 
 function updateRefresh() {
-    const busy = refreshing || pendingTickets.size > 0 || pendingCreates > 0 || pendingProject || timesheets.busy;
+    const busy = refreshing || pendingTickets.size > 0 || pendingCreates > 0 || pendingProject || timesheets.busy || projectTickets.busy;
     logoutButton.disabled = busy || editingTickets.size > 0 || authBusy;
     refreshButton.disabled = busy;
     projectFilter.disabled = busy || editingTickets.size > 0;
-    manageProjectsButton.disabled = busy || editingTickets.size > 0;
     ticketSearch.disabled = busy || editingTickets.size > 0;
+    for (const link of workspaceLinks) {
+        if (ticketSearch.disabled) link.setAttribute('aria-disabled', 'true');
+        else link.removeAttribute('aria-disabled');
+    }
     blockedFilter.disabled = busy || editingTickets.size > 0;
     boardFilterButton.disabled = blockedFilter.disabled;
     clearFilters.disabled = busy || editingTickets.size > 0;
     clearSearch.disabled = busy || editingTickets.size > 0;
-    showBoardButton.disabled = busy || editingTickets.size > 0;
-    showTimesheetsButton.disabled = busy || editingTickets.size > 0;
-    showCalendarButton.disabled = showTimesheetsButton.disabled;
-    showStatisticsButton.disabled = showTimesheetsButton.disabled;
-    showExportButton.disabled = showTimesheetsButton.disabled;
     paletteTrigger.disabled = busy || editingTickets.size > 0;
     newBoardTicket.disabled = busy || editingTickets.size > 0;
     newMobileTicket.disabled = newBoardTicket.disabled;
@@ -404,7 +430,7 @@ function updateProjectShortcuts() {
     const selected = timesheetsView.hidden ? projectFilter.value : timesheets.projectFilterId || 'all';
     projectShortcuts.querySelectorAll('button').forEach(shortcut => {
         shortcut.setAttribute('aria-pressed', String(shortcut.dataset.projectId === selected));
-        shortcut.disabled = showBoardButton.disabled || !projectCatalogReady;
+        shortcut.disabled = ticketSearch.disabled || !projectCatalogReady;
     });
 }
 
@@ -475,6 +501,7 @@ function updateProjectForm() {
     projectDetails.hidden = !showDetails;
     projectSelectionEmpty.hidden = showDetails || !savedProjects.size;
     projectNameInput.value = project?.name ?? '';
+    setFieldError(projectNameInput, '');
     ticketLinksForm.hidden = !project;
     ticketUrlInput.value = getTicketUrlPrefix(project?.id);
     ticketUrlInput.removeAttribute('aria-invalid');
@@ -486,6 +513,7 @@ function updateProjectForm() {
     const assignedCount = project ? [...savedTickets.values()].filter(ticket => String(ticket.projectId) === managedProjectId).length : 0;
     projectDeleteNote.hidden = !assignedCount;
     projectOverview.hidden = !project;
+    openProjectTickets.href = project ? projectTicketsHash(project.id) : '#tickets';
     projectCount.hidden = !project;
     projectCount.textContent = `${assignedCount} ${assignedCount === 1 ? 'ticket' : 'tickets'} on the board`;
     renderProjectDirectory();
@@ -778,11 +806,13 @@ function openInlineEditor(id, mode) {
     const original = card.querySelector(mode === 'title' ? '.ticket-heading' : '.blocker-section');
     original.hidden = true;
     const form = element('form', 'inline-editor');
+    form.noValidate = true;
     const field = element('textarea');
     field.id = `edit-${mode}-${id}`;
     field.name = mode;
     field.value = mode === 'title' ? ticket.title : ticket.blockedNote ?? '';
     field.rows = mode === 'title' ? 2 : 3;
+    field.required = true;
     if (mode === 'title') field.autocomplete = 'off';
     const label = element('label', mode === 'title' ? 'sr-only' : '', mode === 'title' ? 'Ticket title' : 'What is blocking this ticket?');
     label.htmlFor = field.id;
@@ -810,8 +840,17 @@ function openInlineEditor(id, mode) {
             form.requestSubmit();
         }
     });
+    const fieldLabel = mode === 'title' ? 'Ticket title' : 'Blocking reason';
+    const maxLength = mode === 'title' ? 200 : 1000;
+    field.addEventListener('input', () => {
+        if (field.hasAttribute('aria-invalid')) setFieldError(field, textFieldError(field, fieldLabel, maxLength));
+    });
     form.addEventListener('submit', event => {
         event.preventDefault();
+        if (setFieldError(field, textFieldError(field, fieldLabel, maxLength))) {
+            field.focus();
+            return;
+        }
         const value = field.value;
         const changes = mode === 'title' ? { title: value } : { blocked: true, blockedNote: value };
         runCard(id, () => saveTicket(id, changes), mode === 'title' ? '.ticket-title' : '.ticket-menu-trigger');
@@ -1151,6 +1190,11 @@ async function createTicket(title, status, projectId, onCreated) {
 
 refreshButton.addEventListener('click', async () => {
     if (!exportView.hidden) return timesheets.reloadExport();
+    if (!projectTicketsView.hidden) {
+        await loadProjects();
+        if (currentAccount && !projectTicketsView.hidden) projectTickets.open(ticketProjectFromHash());
+        return;
+    }
     const inTimesheets = !timesheetsView.hidden;
     const inProjects = !projectsView.hidden;
     const inStatistics = !statisticsView.hidden;
@@ -1173,17 +1217,11 @@ refreshButton.addEventListener('click', async () => {
         projectFeedback.classList.toggle('error', !refreshed);
     }
 });
-const newTicketStatus = document.querySelector('#new-ticket-status');
-newTicketStatus.setOptions([
-    { value: 'TODO', textContent: 'To do' },
-    { value: 'DOING', textContent: 'In progress' },
-    { value: 'DONE', textContent: 'Done' }
-]);
-
 function openTicketComposer(status, source = null) {
     ticketComposerSource = source;
     newTicketForm.reset();
-    newTicketStatus.value = status;
+    newTicketForm.elements.status.value = status;
+    setFieldError(newTicketForm.elements.title, '');
     const defaultProject = ['all', 'unassigned'].includes(projectFilter.value) ? '' : projectFilter.value;
     const project = source ? dropdownPreferences.create?.[status] ?? defaultProject : defaultProject;
     populateProjectSelect(newTicketProject, project);
@@ -1220,11 +1258,19 @@ newTicketForm.addEventListener('keydown', event => {
         newTicketForm.requestSubmit();
     }
 });
+const newTicketTitle = newTicketForm.elements.title;
+newTicketTitle.addEventListener('input', () => {
+    if (newTicketTitle.hasAttribute('aria-invalid')) setFieldError(newTicketTitle, textFieldError(newTicketTitle, 'Ticket title'));
+});
 newTicketForm.addEventListener('submit', async event => {
     event.preventDefault();
     if (newTicketForm.hasAttribute('aria-busy')) return;
-    const { title } = newTicketForm.elements;
-    const controls = newTicketDialog.querySelectorAll('button, textarea, project-picker');
+    const { title, status } = newTicketForm.elements;
+    if (setFieldError(title, textFieldError(title, 'Ticket title'))) {
+        title.focus();
+        return;
+    }
+    const controls = newTicketDialog.querySelectorAll('button, textarea, input, project-picker');
     pendingCreates++;
     newTicketForm.setAttribute('aria-busy', 'true');
     controls.forEach(control => { control.disabled = true; });
@@ -1233,7 +1279,7 @@ newTicketForm.addEventListener('submit', async event => {
     newTicketFeedback.textContent = 'Saving…';
     let ticket;
     try {
-        ticket = await createTicket(title.value, newTicketStatus.value, newTicketProject.value || null, () => { title.value = ''; });
+        ticket = await createTicket(title.value, status.value, newTicketProject.value || null, () => { title.value = ''; });
         newTicketDialog.close();
     } catch (error) {
         newTicketFeedback.classList.add('error');
@@ -1383,6 +1429,12 @@ openProjectBoard.addEventListener('click', () => {
     setWorkspaceView('board', { navigate: true });
 });
 
+openProjectTickets.addEventListener('click', event => {
+    if (!shouldHandleWorkspaceLink(event) || !savedProjects.has(managedProjectId)) return;
+    event.preventDefault();
+    setWorkspaceView('tickets', { navigate: true, projectId: managedProjectId });
+});
+
 for (const [control, destination] of [[openProjectTime, 'timesheets'], [openProjectCalendar, 'calendar']]) {
     control.addEventListener('click', () => {
         if (!savedProjects.has(managedProjectId)) return;
@@ -1433,8 +1485,15 @@ async function mutateProject(action, successMessage) {
     }
 }
 
+projectNameInput.addEventListener('input', () => {
+    if (projectNameInput.hasAttribute('aria-invalid')) setFieldError(projectNameInput, textFieldError(projectNameInput, 'Project name'));
+});
 projectForm.addEventListener('submit', event => {
     event.preventDefault();
+    if (setFieldError(projectNameInput, textFieldError(projectNameInput, 'Project name'))) {
+        projectNameInput.focus();
+        return;
+    }
     const id = managedProjectId;
     const name = projectNameInput.value;
     mutateProject(async () => {
@@ -1564,6 +1623,7 @@ function showSignedOut(message = '', error = false) {
     commandPalette.reset();
     timesheets.reset();
     statistics.reset();
+    projectTickets.reset();
     boardNeedsRefresh = false;
     boardCatalogReady = false;
     document.querySelectorAll('.cards').forEach(cards => cards.replaceChildren());
@@ -1605,6 +1665,7 @@ async function restoreSession() {
         await loadTickets();
         if (currentAccount && !timesheetsView.hidden) await timesheets.reload();
         if (currentAccount && !statisticsView.hidden) await statistics.reload();
+        if (currentAccount && !projectTicketsView.hidden) projectTickets.open(ticketProjectFromHash());
     } catch (error) {
         if (error.status === 401) {
             showSignedOut();
@@ -1695,7 +1756,7 @@ workspaceDrawer.addEventListener('click', event => {
 });
 workspaceDrawer.addEventListener('close', () => openDrawer.setAttribute('aria-expanded', 'false'));
 workspaceRail.addEventListener('click', event => {
-    const target = event.target.closest('.workspace-nav button, .project-shortcut');
+    const target = event.target.closest('.project-shortcut');
     if (target && !target.disabled) closeWorkspaceDrawer();
 }, true);
 mobileBoard.addEventListener('change', placeWorkspaceNavigation);
@@ -1757,10 +1818,25 @@ const timesheets = createTimesheets({
     onChange: () => {
         boardNeedsRefresh = true;
         if (!boardView.hidden) void loadTickets();
+        if (!projectTicketsView.hidden) void projectTickets.load();
     },
     onBusy: updateRefresh,
     onProjectFilter: updateProjectShortcuts,
     confirmDeletion
+});
+
+const projectTickets = createProjectTickets({
+    api, getTicketUrlPrefix, statusLabels: boardStatusLabels,
+    getProjects: () => [...savedProjects.values()].sort((first, second) => first.name.localeCompare(second.name)),
+    projectsAvailable: () => projectCatalogReady,
+    openHistory: timesheets.showHistory,
+    onProjectChange: id => history.replaceState(null, '', projectTicketsHash(id)),
+    onDeleted: ids => {
+        ids.forEach(id => savedTickets.delete(id));
+        boardNeedsRefresh = true;
+        if (!boardView.hidden) void loadTickets();
+    },
+    onBusy: updateRefresh
 });
 
 const statistics = createStatistics({
@@ -1797,6 +1873,7 @@ function workspaceCommands() {
     const navigate = name => () => setWorkspaceView(name, { navigate: true });
     const pages = [
         { title: 'Board', icon: 'board', activate: navigate('board') },
+        { title: 'Tickets', icon: 'ticket', keywords: 'project browse manage bulk delete', activate: navigate('tickets') },
         { title: 'Timesheets', icon: 'time', activate: navigate('timesheets') },
         { title: 'Calendar', icon: 'calendar', activate: navigate('calendar') },
         { title: 'Statistics', icon: 'chart', keywords: 'dashboard analytics reports graphs', activate: navigate('statistics') },
@@ -1826,7 +1903,16 @@ function workspaceCommands() {
     return [...pages.map(page => ({ ...page, group: 'pages' })), ...actions.map(action => ({ ...action, group: 'actions' }))];
 }
 
+function projectTicketsHash(projectId) {
+    return projectId ? '#tickets?' + new URLSearchParams({ project: projectId }) : '#tickets';
+}
+
+function ticketProjectFromHash() {
+    return new URLSearchParams(location.hash.split('?')[1]).get('project') ?? '';
+}
+
 function workspaceRoute() {
+    if (location.hash.split('?')[0] === '#tickets') return 'tickets';
     if (location.hash === '#projects') return 'projects';
     if (location.hash === '#statistics') return 'statistics';
     if (location.hash === '#export') return 'export';
@@ -1835,7 +1921,7 @@ function workspaceRoute() {
     return 'board';
 }
 
-function setWorkspaceView(name, { navigate = false, fromHistory = false } = {}) {
+function setWorkspaceView(name, { navigate = false, fromHistory = false, projectId = '' } = {}) {
     const changed = workspace.dataset.view !== name;
     workspace.dataset.view = name;
     if (name !== 'board' && boardFilterPanel.matches(':popover-open')) boardFilterPanel.hidePopover();
@@ -1846,17 +1932,17 @@ function setWorkspaceView(name, { navigate = false, fromHistory = false } = {}) 
     if (!timeView) timesheets.closeTimePanels();
     if (timeView) timesheets.restoreView(name === 'calendar' ? 'calendar' : 'list');
     projectsView.hidden = name !== 'projects';
+    projectTicketsView.hidden = name !== 'tickets';
     statisticsView.hidden = name !== 'statistics';
     exportView.hidden = name !== 'export';
     timesheets.showExportPage(!exportView.hidden);
-    showBoardButton.setAttribute('aria-pressed', String(name === 'board'));
-    showTimesheetsButton.setAttribute('aria-pressed', String(name === 'timesheets'));
-    showCalendarButton.setAttribute('aria-pressed', String(name === 'calendar'));
-    showStatisticsButton.setAttribute('aria-pressed', String(name === 'statistics'));
-    showExportButton.setAttribute('aria-pressed', String(name === 'export'));
-    manageProjectsButton.setAttribute('aria-pressed', String(name === 'projects'));
+    for (const link of workspaceLinks) {
+        if (link.dataset.workspacePage === name) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+    }
     const destinations = {
         board: ['board', 'board', 'board-heading'],
+        tickets: ['project-tickets-content', 'Tickets', 'project-tickets-heading'],
         timesheets: ['time-entries', 'Timesheets', 'timesheets-heading'],
         calendar: ['time-calendar', 'Calendar', 'timesheets-heading'],
         statistics: ['statistics-content', 'Statistics', 'statistics-heading'],
@@ -1875,7 +1961,7 @@ function setWorkspaceView(name, { navigate = false, fromHistory = false } = {}) 
     if (!navigate && !fromHistory) return;
     closeWorkspaceDrawer();
     if (navigate) {
-        const hash = name === 'board' ? '' : '#' + name;
+        const hash = name === 'board' ? '' : name === 'tickets' ? projectTicketsHash(projectId) : '#' + name;
         if (location.hash !== hash) history.pushState(null, '', location.pathname + location.search + hash);
     }
     closeTicketMenus();
@@ -1883,6 +1969,7 @@ function setWorkspaceView(name, { navigate = false, fromHistory = false } = {}) 
         document.getElementById(heading).focus({ preventScroll: true });
     }
     if (timeView) void timesheets.reload();
+    else if (name === 'tickets') projectTickets.open(ticketProjectFromHash());
     else if (name === 'statistics') {
         if (boardNeedsRefresh || !boardCatalogReady) {
             void loadTickets().then(() => {
@@ -1892,12 +1979,22 @@ function setWorkspaceView(name, { navigate = false, fromHistory = false } = {}) 
     } else if (boardNeedsRefresh) void loadTickets();
 }
 
-showBoardButton.addEventListener('click', () => setWorkspaceView('board', { navigate: true }));
-showTimesheetsButton.addEventListener('click', () => setWorkspaceView('timesheets', { navigate: true }));
-showCalendarButton.addEventListener('click', () => setWorkspaceView('calendar', { navigate: true }));
-showStatisticsButton.addEventListener('click', () => setWorkspaceView('statistics', { navigate: true }));
-showExportButton.addEventListener('click', () => setWorkspaceView('export', { navigate: true }));
-manageProjectsButton.addEventListener('click', () => setWorkspaceView('projects', { navigate: true }));
+function shouldHandleWorkspaceLink(event) {
+    return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.defaultPrevented;
+}
+
+for (const link of workspaceLinks) {
+    link.addEventListener('click', event => {
+        if (link.hasAttribute('aria-disabled')) {
+            event.preventDefault();
+            return;
+        }
+        if (!shouldHandleWorkspaceLink(event)) return;
+        event.preventDefault();
+        setWorkspaceView(link.dataset.workspacePage, { navigate: true });
+    });
+}
+
 document.querySelector('.skip-link').addEventListener('click', event => {
     const target = document.querySelector(event.currentTarget.hash);
     if (!target) return;

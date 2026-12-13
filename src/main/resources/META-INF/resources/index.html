@@ -6,19 +6,20 @@
     <meta name="color-scheme" content="light">
     <title>Workboard</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=context-menus">
-    <link rel="stylesheet" href="calendar.css?v=type-scale">
+    <link rel="stylesheet" href="styles.css?v=entry-planner">
+    <link rel="stylesheet" href="calendar.css?v=entry-planner">
     <link rel="stylesheet" href="statistics.css?v=type-scale">
-    <script src="icons.js?v=8" defer></script>
+    <script src="icons.js?v=9" defer></script>
     <script src="picker.js?v=context-menus" defer></script>
     <script src="date-picker.js?v=date-years" defer></script>
     <script src="ticket-links.js?v=event-links" defer></script>
-    <script src="calendar.js?v=context-menus" defer></script>
+    <script src="calendar.js?v=entry-planner" defer></script>
     <script src="timesheet-export.js?v=entry-ticket-number" defer></script>
-    <script src="timesheets.js?v=context-menus" defer></script>
+    <script src="timesheets.js?v=entry-planner" defer></script>
     <script src="command-palette.js?v=2" defer></script>
     <script src="statistics.js?v=1" defer></script>
-    <script src="app.js?v=context-menus" defer></script>
+    <script src="project-tickets.js?v=1" defer></script>
+    <script src="app.js?v=project-tickets" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#board" hidden>Skip to board</a>
@@ -69,12 +70,13 @@
         </div>
         <div class="rail-content">
             <nav class="workspace-nav" aria-label="Workspace">
-                <button id="show-board" class="quiet" type="button" aria-pressed="true" aria-controls="board-view"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#board"></use></svg>Board</button>
-                <button id="show-timesheets" class="quiet" type="button" aria-pressed="false" aria-controls="timesheets-view"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#time"></use></svg>Timesheets</button>
-                <button id="show-calendar" class="quiet" type="button" aria-pressed="false" aria-controls="timesheets-view"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#calendar"></use></svg>Calendar</button>
-                <button id="show-statistics" class="quiet" type="button" aria-pressed="false" aria-controls="statistics-view"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=6#chart"></use></svg>Statistics</button>
-                <button id="show-export" class="quiet" type="button" aria-label="Open Export page" aria-pressed="false" aria-controls="export-view"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#download"></use></svg>Export</button>
-                <button id="manage-projects" class="quiet" type="button" aria-pressed="false" aria-controls="projects-view"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#folder"></use></svg>Projects</button>
+                <a id="show-board" href="#board" data-workspace-page="board" aria-current="page"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#board"></use></svg>Board</a>
+                <a id="show-project-tickets" href="#tickets" data-workspace-page="tickets"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=9#ticket"></use></svg>Tickets</a>
+                <a id="show-timesheets" href="#timesheets" data-workspace-page="timesheets"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#time"></use></svg>Timesheets</a>
+                <a id="show-calendar" href="#calendar" data-workspace-page="calendar"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#calendar"></use></svg>Calendar</a>
+                <a id="show-statistics" href="#statistics" data-workspace-page="statistics"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=6#chart"></use></svg>Statistics</a>
+                <a id="show-export" href="#export" data-workspace-page="export"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#download"></use></svg>Export</a>
+                <a id="manage-projects" href="#projects" data-workspace-page="projects"><svg class="ui-icon nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#folder"></use></svg>Projects</a>
             </nav>
             <details class="rail-projects" aria-labelledby="rail-projects-label" open>
                 <summary id="rail-projects-label">Projects<svg class="ui-icon disclosure-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#chevron-right"></use></svg></summary>
@@ -285,6 +287,7 @@
                     <p id="managed-project-count" class="hint" hidden></p>
                 </div>
                 <div id="project-overview" class="project-overview" aria-label="Open project in workspace" role="group" hidden>
+                    <a id="open-project-tickets" class="project-view-link" href="#tickets">View tickets</a>
                     <button id="open-project-board" type="button" class="secondary"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#board"></use></svg> Open board</button>
                     <button id="open-project-time" type="button" class="secondary"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#time"></use></svg> View timesheets</button>
                     <button id="open-project-calendar" type="button" class="secondary"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#calendar"></use></svg> View calendar</button>
@@ -292,7 +295,7 @@
                 <form id="project-form" class="project-settings" novalidate>
                     <label for="project-name">Project name</label>
                     <div class="project-name-controls">
-                        <input id="project-name" name="name" type="text" autocomplete="off" placeholder="e.g. Website launch">
+                        <input id="project-name" name="name" type="text" required autocomplete="off" placeholder="e.g. Website launch">
                         <button id="save-project" class="create-action" type="submit">Create project</button>
                     </div>
                 </form>
@@ -310,6 +313,64 @@
                     <p id="project-delete-note" class="hint" hidden>Unassign this project’s tickets before deleting it.</p>
                 </div>
             </section>
+        </div>
+    </section>
+    <section id="project-tickets-view" aria-labelledby="project-tickets-heading" hidden>
+        <div class="context-bar">
+            <h1 id="project-tickets-heading" tabindex="-1">Tickets</h1>
+            <div class="page-actions"><span data-refresh-slot="tickets"></span></div>
+        </div>
+        <div id="project-tickets-content" tabindex="-1">
+            <div class="project-ticket-filters">
+                <div>
+                    <label for="ticket-list-project">Project</label>
+                    <project-picker id="ticket-list-project"></project-picker>
+                </div>
+                <div role="search" aria-label="Search project tickets">
+                    <label for="ticket-list-search">Search tickets</label>
+                    <input id="ticket-list-search" type="search" placeholder="Title or ticket number" autocomplete="off">
+                </div>
+                <fieldset class="ticket-status-choices">
+                    <legend>Status</legend>
+                    <div class="ticket-status-options" id="ticket-list-status">
+                        <label><input type="radio" name="project-ticket-status" value="" checked> <span>All</span></label>
+                        <label><input type="radio" name="project-ticket-status" value="TODO"> <span>To do</span></label>
+                        <label><input type="radio" name="project-ticket-status" value="DOING"> <span>In progress</span></label>
+                        <label><input type="radio" name="project-ticket-status" value="DONE"> <span>Done</span></label>
+                    </div>
+                </fieldset>
+            </div>
+            <div class="project-ticket-panel">
+                <div class="project-ticket-actions">
+                    <p id="ticket-list-summary" role="status"></p>
+                    <div class="project-ticket-selection">
+                        <span id="ticket-list-selected" role="status"></span>
+                        <button id="clear-ticket-selection" class="quiet" type="button" hidden>Clear selection</button>
+                        <button id="delete-ticket-selection" class="destructive" type="button" disabled>Delete selected</button>
+                    </div>
+                </div>
+                <div id="ticket-delete-progress" class="project-ticket-progress" hidden>
+                    <label id="ticket-delete-progress-label" for="ticket-delete-meter">Deleting tickets</label>
+                    <progress id="ticket-delete-meter"></progress>
+                </div>
+                <p id="ticket-batch-status" class="time-feedback" role="status"></p>
+                <ul id="ticket-delete-failures" class="project-ticket-failures" hidden></ul>
+                <div id="ticket-list-table" class="project-ticket-table" role="region" aria-label="Project tickets" tabindex="0" hidden>
+                    <table>
+                        <thead><tr>
+                            <th scope="col"><input id="select-ticket-page" type="checkbox" aria-label="Select all tickets on this page"></th>
+                            <th scope="col">Ticket</th>
+                            <th scope="col">Status</th>
+                        </tr></thead>
+                        <tbody id="ticket-list-rows"></tbody>
+                    </table>
+                </div>
+                <nav id="ticket-list-pages" class="project-ticket-pages" aria-label="Ticket results pages" hidden>
+                    <button id="ticket-page-previous" class="secondary" type="button">Previous</button>
+                    <span id="ticket-page-number" tabindex="-1"></span>
+                    <button id="ticket-page-next" class="secondary" type="button">Next</button>
+                </nav>
+            </div>
         </div>
     </section>
     <section id="statistics-view" aria-labelledby="statistics-heading" hidden>
@@ -371,6 +432,14 @@
     </section>
     </div>
 </main>
+<dialog id="delete-selected-tickets-dialog" aria-labelledby="delete-selected-tickets-title" aria-describedby="delete-selected-tickets-description">
+    <h2 id="delete-selected-tickets-title"></h2>
+    <p id="delete-selected-tickets-description"></p>
+    <form method="dialog" class="dialog-actions">
+        <button class="secondary" value="cancel" autofocus>Cancel</button>
+        <button id="confirm-delete-selected-tickets" class="destructive" value="delete"></button>
+    </form>
+</dialog>
 <dialog id="new-ticket-dialog" aria-labelledby="new-ticket-heading">
     <div class="dialog-heading">
         <h2 id="new-ticket-heading">New ticket</h2>
@@ -378,9 +447,16 @@
     </div>
     <form id="new-ticket-form" novalidate>
         <label for="new-ticket-title">Ticket title</label>
-        <textarea id="new-ticket-title" name="title" rows="2" autofocus></textarea>
-        <div class="time-fields">
-            <div><label for="new-ticket-status">Status</label><project-picker id="new-ticket-status"></project-picker></div>
+        <textarea id="new-ticket-title" name="title" rows="2" required autofocus></textarea>
+        <div class="new-ticket-fields">
+            <fieldset id="new-ticket-status" class="ticket-status-choices">
+                <legend>Status</legend>
+                <div class="ticket-status-options">
+                    <label><input type="radio" name="status" value="TODO"> <span>To do</span></label>
+                    <label><input type="radio" name="status" value="DOING"> <span>In progress</span></label>
+                    <label><input type="radio" name="status" value="DONE"> <span>Done</span></label>
+                </div>
+            </fieldset>
             <div><label for="new-ticket-project">Project</label><project-picker id="new-ticket-project"></project-picker></div>
         </div>
         <p id="new-ticket-feedback" class="time-feedback" role="status" aria-live="polite"></p>
@@ -486,28 +562,51 @@
         <div class="entry-form-body">
             <label for="entry-title">Activity title</label>
             <input id="entry-title" name="activityTitle" required maxlength="200" autocomplete="off">
-            <div class="time-fields">
-                <div class="entry-datetime">
-                    <label for="entry-start">Start date</label>
-                    <label for="entry-start-clock">Start time</label>
-                    <date-picker><input id="entry-start" placeholder="YYYY-MM-DD" autocomplete="off" required></date-picker>
-                    <input id="entry-start-clock" class="clock-input" placeholder="HH:MM" inputmode="numeric" autocomplete="off" required>
+            <section class="entry-planner" aria-labelledby="entry-planner-heading">
+                <div class="entry-planner-heading">
+                    <h3 id="entry-planner-heading">Pick a time slot</h3>
+                    <output id="entry-slot-summary" aria-live="polite"></output>
                 </div>
-                <div class="entry-datetime">
-                    <label for="entry-end">End date</label>
-                    <label for="entry-end-clock">End time</label>
-                    <date-picker><input id="entry-end" placeholder="YYYY-MM-DD" autocomplete="off" required></date-picker>
-                    <input id="entry-end-clock" class="clock-input" placeholder="HH:MM" inputmode="numeric" autocomplete="off" required>
+                <div class="entry-planner-day">
+                    <label class="sr-only" for="entry-planner-date">Choose day</label>
+                    <button id="entry-planner-previous" class="secondary icon-button" type="button" aria-label="Previous day">
+                        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=5#chevron-left"></use></svg>
+                    </button>
+                    <date-picker><input id="entry-planner-date" placeholder="YYYY-MM-DD" autocomplete="off"></date-picker>
+                    <button id="entry-planner-next" class="secondary icon-button" type="button" aria-label="Next day">
+                        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=5#chevron-right"></use></svg>
+                    </button>
+                    <button id="time-copy-today" class="quiet" type="button" hidden>Move copy to today</button>
                 </div>
-            </div>
-            <button id="time-copy-today" class="quiet" type="button" hidden>Move copy to today</button>
-            <div class="entry-duration-options" role="group" aria-label="Set entry duration">
-                <span>Duration</span>
-                <button type="button" class="quiet" data-entry-minutes="15" aria-pressed="false">15m</button>
-                <button type="button" class="quiet" data-entry-minutes="30" aria-pressed="false">30m</button>
-                <button type="button" class="quiet" data-entry-minutes="60" aria-pressed="false">1h</button>
-                <button type="button" class="quiet" data-entry-minutes="120" aria-pressed="false">2h</button>
-            </div>
+                <p id="entry-planner-help" class="hint"><span class="entry-planner-pointer">Click for 30 minutes or drag to select a range.</span><span class="entry-planner-touch">Tap for 30 minutes or press and hold, then drag.</span></p>
+                <div id="entry-day-timeline" class="calendar-viewport entry-day-timeline" role="region" aria-label="Visible time entries for the selected day" aria-describedby="entry-planner-help" tabindex="0"></div>
+                <p id="entry-planner-feedback" class="time-feedback" role="status"></p>
+                <button id="entry-planner-retry" class="secondary entry-planner-retry" type="button" hidden>Retry loading entries</button>
+            </section>
+            <details id="entry-exact-times" class="entry-exact-times">
+                <summary><svg class="ui-icon disclosure-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=5#chevron-right"></use></svg> Exact dates and times</summary>
+                <div class="time-fields">
+                    <div class="entry-datetime">
+                        <label for="entry-start">Start date</label>
+                        <label for="entry-start-clock">Start time</label>
+                        <date-picker><input id="entry-start" placeholder="YYYY-MM-DD" autocomplete="off" required></date-picker>
+                        <input id="entry-start-clock" class="clock-input" placeholder="HH:MM" inputmode="numeric" autocomplete="off" required>
+                    </div>
+                    <div class="entry-datetime">
+                        <label for="entry-end">End date</label>
+                        <label for="entry-end-clock">End time</label>
+                        <date-picker><input id="entry-end" placeholder="YYYY-MM-DD" autocomplete="off" required></date-picker>
+                        <input id="entry-end-clock" class="clock-input" placeholder="HH:MM" inputmode="numeric" autocomplete="off" required>
+                    </div>
+                </div>
+                <div class="entry-duration-options" role="group" aria-label="Set entry duration">
+                    <span>Duration</span>
+                    <button type="button" class="quiet" data-entry-minutes="15" aria-pressed="false">15m</button>
+                    <button type="button" class="quiet" data-entry-minutes="30" aria-pressed="false">30m</button>
+                    <button type="button" class="quiet" data-entry-minutes="60" aria-pressed="false">1h</button>
+                    <button type="button" class="quiet" data-entry-minutes="120" aria-pressed="false">2h</button>
+                </div>
+            </details>
             <div class="time-fields">
                 <div><label for="entry-project">Project</label><project-picker id="entry-project" required></project-picker></div>
                 <div><label for="entry-link-mode">Link to ticket</label><project-picker id="entry-link-mode"></project-picker></div>
@@ -582,7 +681,14 @@
             <label for="history-ticket-title">Ticket title</label>
             <textarea id="history-ticket-title" name="title" rows="2" maxlength="200" required></textarea>
             <div class="history-ticket-state">
-                <div><label for="history-ticket-status">Status</label><project-picker id="history-ticket-status"></project-picker></div>
+                <fieldset id="history-ticket-status" class="ticket-status-choices">
+                    <legend>Status</legend>
+                    <div class="ticket-status-options">
+                        <label><input type="radio" name="status" value="TODO"> <span>To do</span></label>
+                        <label><input type="radio" name="status" value="DOING"> <span>In progress</span></label>
+                        <label><input type="radio" name="status" value="DONE"> <span>Done</span></label>
+                    </div>
+                </fieldset>
                 <button id="history-ticket-blocked" class="secondary" type="button" aria-pressed="false">Blocked</button>
             </div>
             <div id="history-ticket-block-reason" hidden>

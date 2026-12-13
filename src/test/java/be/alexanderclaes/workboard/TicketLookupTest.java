@@ -63,6 +63,42 @@ class TicketLookupTest extends AuthenticatedApiTest {
     }
 
     @Test
+    void filtersAndPaginatesProjectTicketsWithoutTheBoardCutoffWhenRequested() {
+        String projectId = createProject("Project ticket directory");
+        String otherProject = createProject("Outside the directory");
+        Instant now = clock.instant();
+
+        try {
+            clock.set(now);
+            String older = given().body(Map.of("title", "Reviewed 100% allocation", "status", "DONE", "projectId", projectId))
+                    .post("/api/tickets").then().statusCode(201).extract().path("id");
+            clock.set(now.plus(Duration.ofHours(25)));
+            String newer = given().body(Map.of("title", "Approved 100% allocation", "status", "DONE", "projectId", projectId))
+                    .post("/api/tickets").then().statusCode(201).extract().path("id");
+            createTicket(projectId, "Drafted 100% allocation");
+            given().body(Map.of("title", "Outside 100% allocation", "status", "DONE", "projectId", otherProject))
+                    .post("/api/tickets").then().statusCode(201);
+
+            given().queryParam("projectId", projectId).queryParam("status", "DONE").get("/api/tickets")
+                    .then().statusCode(200).body("id", equalTo(List.of(newer)));
+
+            for (int page = 1; page <= 2; page++) {
+                given().queryParam("projectId", projectId).queryParam("status", "DONE")
+                        .queryParam("q", " 100% ALLOCATION ").queryParam("includeOlderDone", true)
+                        .queryParam("page", page).queryParam("pageSize", 1)
+                        .get("/api/tickets").then().statusCode(200)
+                        .header("X-Total-Count", "2").header("X-Page", Integer.toString(page)).header("X-Page-Size", "1")
+                        .body("id", equalTo(List.of(page == 1 ? newer : older)));
+            }
+            given().queryParam("page", 0).get("/api/tickets").then().statusCode(400);
+            given().queryParam("pageSize", 101).get("/api/tickets").then().statusCode(400);
+            given().queryParam("status", "UNKNOWN").get("/api/tickets").then().statusCode(400);
+        } finally {
+            clock.set(null);
+        }
+    }
+
+    @Test
     void rejectsMissingOrInvalidProjectAndReturnsNotFoundForAnUnknownProject() {
         given().get(PATH).then().statusCode(400);
         given().queryParam("projectId", "not-a-uuid").get(PATH).then().statusCode(400);
@@ -83,6 +119,8 @@ class TicketLookupTest extends AuthenticatedApiTest {
                     .then().statusCode(200).extract().cookie("workboard-session");
             anonymous().cookie("workboard-session", session).queryParam("projectId", projectId)
                     .get(PATH).then().statusCode(404);
+            anonymous().cookie("workboard-session", session).queryParam("projectId", projectId)
+                    .queryParam("includeOlderDone", true).get("/api/tickets").then().statusCode(404);
             anonymous().queryParam("projectId", projectId).get(PATH).then().statusCode(401);
         } finally {
             QuarkusTransaction.requiringNew().run(() -> {

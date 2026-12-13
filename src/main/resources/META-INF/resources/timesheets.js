@@ -15,6 +15,13 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
     const entryTitle = document.querySelector('#entry-title');
     const entryStart = document.querySelector('#entry-start');
     const entryEnd = document.querySelector('#entry-end');
+    const exactTimes = document.querySelector('#entry-exact-times');
+    const plannerDate = document.querySelector('#entry-planner-date');
+    const plannerPrevious = document.querySelector('#entry-planner-previous');
+    const plannerNext = document.querySelector('#entry-planner-next');
+    const plannerFeedback = document.querySelector('#entry-planner-feedback');
+    const plannerRetry = document.querySelector('#entry-planner-retry');
+    const slotSummary = document.querySelector('#entry-slot-summary');
     const startClock = document.querySelector('#entry-start-clock');
     const endClock = document.querySelector('#entry-end-clock');
     const entryProject = document.querySelector('#entry-project');
@@ -45,7 +52,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
     const editHistoryTicket = document.querySelector('#edit-history-ticket');
     const historyTicketForm = document.querySelector('#history-ticket-form');
     const historyTitleInput = document.querySelector('#history-ticket-title');
-    const historyStatusPicker = document.querySelector('#history-ticket-status');
+    const historyStatus = historyTicketForm.elements.status;
     const historyBlockedButton = document.querySelector('#history-ticket-blocked');
     const historyBlockReason = document.querySelector('#history-ticket-block-reason');
     const historyBlockInput = document.querySelector('#history-ticket-block-note');
@@ -100,7 +107,6 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
     const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
     const weekdayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
     const statusLabels = { TODO: 'To do', DOING: 'In progress', DONE: 'Done' };
-    selectOptions(historyStatusPicker, Object.entries(statusLabels));
 
     let range;
     let entries = [];
@@ -115,7 +121,12 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
     let entry = null;
     let copySource = null;
     let editorBaseline = null;
+    let presetStart = null;
     let presetEnd = null;
+    let plannerDay = '';
+    let plannerItems = [];
+    let plannerRequest = 0;
+    let plannerLoading = false;
     let busy = false;
     let historyTicket = null;
     let historyTrigger = null;
@@ -169,6 +180,12 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         onDrill: day => navigateCalendar(day, 'day'),
         onMove: moveCalendarEntry,
         onInvalid: error => message(feedback, error, true)
+    });
+    const entryPlanner = createTimeCalendar(document.querySelector('#entry-day-timeline'), {
+        localDate, shiftDay, duration, draftMode: true,
+        onCreate: applyEditorSlot,
+        onMove: (_item, start, end) => applyEditorSlot(start, end),
+        onInvalid: error => message(plannerFeedback, error, true)
     });
 
     function localDateTime(date) {
@@ -695,14 +712,26 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
             const empty = make('div', 'time-empty');
             empty.append(make('p', '', text));
             if (filtered && !searching && entries.length) {
-                const resetFilters = make('button', 'secondary', 'Clear filters');
-                resetFilters.type = 'button';
-                resetFilters.addEventListener('click', () => {
-                    entrySearch.focus();
-                    entrySearch.value = '';
-                    setProjectFilter('');
-                });
-                empty.append(resetFilters);
+                const actions = make('div', 'time-empty-actions');
+                if (projectFilter.value) {
+                    const clearProject = make('button', 'secondary', 'Clear project filter');
+                    clearProject.type = 'button';
+                    clearProject.addEventListener('click', () => {
+                        listOptionsButton.focus();
+                        setProjectFilter('');
+                    });
+                    actions.append(clearProject);
+                }
+                if (query) {
+                    const resetSearch = make('button', 'secondary', 'Clear search');
+                    resetSearch.type = 'button';
+                    resetSearch.addEventListener('click', () => {
+                        listOptionsButton.focus();
+                        clearEntrySearch();
+                    });
+                    actions.append(resetSearch);
+                }
+                empty.append(actions);
             } else if (!searching && !query && projectsAvailable() && getProjects().length) {
                 const log = make('button', 'secondary');
                 setLogTimeIcon(log);
@@ -987,7 +1016,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         selectedTicket = ticket ? { id: ticket.id, number: ticket.externalTicketNumber, label } : null;
         choosingTicket = !ticket;
         ticketSearch.value = '';
-        ticketSearch.removeAttribute('aria-invalid');
+        setFieldError(ticketSearch, '');
         updateLinkMode();
     }
 
@@ -1098,7 +1127,6 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         }
     });
     ticketSearch.addEventListener('input', () => {
-        ticketSearch.removeAttribute('aria-invalid');
         cancelLookup();
         lookupTimer = setTimeout(lookupTickets, 200);
     });
@@ -1145,8 +1173,122 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
 
     function readEditorTimes() {
         const original = entry ?? copySource;
-        return [editInstant(entryStart, startClock, original?.startTime),
+        return [editInstant(entryStart, startClock, presetStart ?? original?.startTime),
             editInstant(entryEnd, endClock, presetEnd ?? original?.endTime)];
+    }
+
+    function renderEditorPlanner(reveal = false) {
+        const day = readDate(plannerDay);
+        const [start, end] = readEditorTimes();
+        if (!day) return;
+        const next = shiftDay(day, 1);
+        const currentId = entry?.id;
+        const items = plannerItems.filter(item => item.id !== currentId);
+        const planned = start && end && end > start;
+        slotSummary.textContent = planned ? timeSpan({ startTime: start, endTime: end }) : '';
+        if (planned) {
+            items.push({
+                id: 'editor-draft', draft: true, activityTitle: 'Selected slot',
+                startTime: start.toISOString(), endTime: end.toISOString(), projectId: entryProject.value
+            });
+        }
+        entryPlanner.render({ view: 'day', range: { start: day, end: next }, items, anchor: day, projectReady: true });
+        if (reveal) entryPlanner.revealTime(start ?? new Date(plannerDay + 'T09:00:00'));
+    }
+
+    async function syncEditorPlanner({ reveal = false, reload = false } = {}) {
+        if (!editor.open || !readDate(entryStart.value)) return;
+        const dayKey = entryStart.value;
+        const newDay = dayKey !== plannerDay;
+        if (newDay || reload) {
+            plannerDay = dayKey;
+            plannerDate.value = dayKey;
+            plannerDate.removeAttribute('aria-invalid');
+            plannerDate.removeAttribute('aria-describedby');
+            plannerItems = [];
+            plannerLoading = true;
+            plannerRetry.hidden = true;
+            entryPlanner.setBusy(true);
+            message(plannerFeedback, 'Loading this day’s entries…');
+        }
+        renderEditorPlanner(reveal || newDay);
+        if (!newDay && !reload) return;
+        const request = ++plannerRequest;
+        const day = readDate(dayKey);
+        const params = new URLSearchParams({ start: day.toISOString(), end: shiftDay(day, 1).toISOString() });
+        try {
+            const items = await api('?' + params, {}, 'time-entries');
+            if (request !== plannerRequest || !editor.open) return;
+            plannerItems = items;
+            message(plannerFeedback, '');
+            renderEditorPlanner();
+        } catch {
+            if (request === plannerRequest && editor.open) {
+                message(plannerFeedback, 'Could not load this day’s entries. You can still pick a slot.', true);
+                plannerRetry.hidden = false;
+            }
+        } finally {
+            if (request === plannerRequest) {
+                plannerLoading = false;
+                entryPlanner.setBusy(busy);
+            }
+        }
+    }
+
+    function applyEditorSlot(start, end, reveal = false) {
+        if (busy || !editor.open) return;
+        presetStart = start.toISOString();
+        presetEnd = end.toISOString();
+        fillInstant(entryStart, startClock, start);
+        fillInstant(entryEnd, endClock, end);
+        plannerDate.value = localDate(start);
+        plannerDate.removeAttribute('aria-invalid');
+        plannerDate.removeAttribute('aria-describedby');
+        if (!plannerLoading && plannerRetry.hidden) message(plannerFeedback, '');
+        refreshEntryErrors();
+        updateDuration();
+        void syncEditorPlanner({ reveal });
+    }
+
+    function choosePlannerDay(day) {
+        if (!day || busy) return;
+        const [start, end] = readEditorTimes();
+        const elapsed = start && end && end > start ? end - start : 3600000;
+        const clock = clockValue(startClock.value) || '09:00';
+        const value = localDate(day) + 'T' + clock;
+        const moved = new Date(value);
+        const startOnDay = localDateTime(moved) === value ? moved : new Date(localDate(day) + 'T09:00:00');
+        applyEditorSlot(startOnDay, new Date(startOnDay.getTime() + elapsed), true);
+    }
+
+    function changePlannerDate() {
+        const day = readDate(plannerDate.value);
+        if (day) {
+            if (plannerDate.hasAttribute('aria-invalid')) message(plannerFeedback, '');
+            plannerDate.removeAttribute('aria-invalid');
+            choosePlannerDay(day);
+        } else {
+            plannerDate.setAttribute('aria-invalid', 'true');
+            plannerDate.setAttribute('aria-describedby', 'entry-planner-feedback');
+            message(plannerFeedback, 'Enter a day in YYYY-MM-DD format.', true);
+        }
+    }
+
+    plannerDate.addEventListener('change', changePlannerDate);
+    plannerRetry.addEventListener('click', () => {
+        plannerDate.focus({ preventScroll: true });
+        void syncEditorPlanner({ reload: true });
+    });
+    plannerDate.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey) return;
+        event.preventDefault();
+        changePlannerDate();
+    });
+    for (const [control, step] of [[plannerPrevious, -1], [plannerNext, 1]]) {
+        control.addEventListener('click', () => {
+            const day = readDate(plannerDay);
+            if (day) choosePlannerDay(shiftDay(day, step));
+        });
     }
 
     function updateDuration() {
@@ -1164,39 +1306,42 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
             const start = editInstant(entryStart, startClock, (entry ?? copySource)?.startTime);
             if (!start) {
                 const field = readDate(entryStart.value) ? startClock : entryStart;
-                field.setAttribute('aria-invalid', 'true');
-                message(entryFeedback, 'Enter a valid start date and time to set the duration.', true);
+                setFieldError(field, 'Enter a valid start date and time to set the duration.');
                 field.focus();
                 return;
             }
             const end = new Date(start.getTime() + Number(button.dataset.entryMinutes) * 60000);
             presetEnd = end.toISOString();
             fillInstant(entryEnd, endClock, end);
-            entryEnd.removeAttribute('aria-invalid');
-            endClock.removeAttribute('aria-invalid');
+            refreshEntryErrors();
             message(entryFeedback, '');
             updateDuration();
+            void syncEditorPlanner();
         });
     }
 
     for (const field of [entryStart, entryEnd, startClock, endClock]) {
         field.addEventListener('input', () => {
             if (field === entryEnd || field === endClock) presetEnd = null;
+            else presetStart = null;
             updateDuration();
+            void syncEditorPlanner();
         });
     }
     for (const clock of [startClock, endClock]) {
         clock.addEventListener('change', () => { clock.value = clockValue(clock.value) || clock.value; });
     }
-    for (const field of [from, through, calendarDate, entryStart, entryEnd, startClock, endClock, entryTitle, ticketNumber]) {
+    for (const field of [from, through, calendarDate]) {
         field.addEventListener('input', () => field.removeAttribute('aria-invalid'));
     }
-    entryProject.addEventListener('change', () => entryProject.removeAttribute('aria-invalid'));
+    form.addEventListener('input', refreshEntryErrors);
+    form.addEventListener('change', refreshEntryErrors);
 
     function fillEditor(item, ticket, day, selection) {
         entry = item;
         copySource = null;
-        presetEnd = null;
+        presetStart = selection?.start?.toISOString() ?? null;
+        presetEnd = selection?.end?.toISOString() ?? null;
         cancelLookup();
         form.reset();
         const projects = getProjects();
@@ -1216,12 +1361,13 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         ticketTitle.placeholder = entryTitle.value;
         form.elements.description.value = item?.description ?? '';
         descriptionDetails.open = Boolean(item?.description);
+        exactTimes.open = false;
         const ticketId = item?.ticketId ?? ticket?.id;
         if (ticket && ticket.id === ticketId) selectTicket(ticket);
         else if (ticketId) selectTicket({ id: ticketId }, 'Loading ticket…');
         else selectTicket(null);
         setLinkOptions(Boolean(item));
-        form.querySelectorAll('[aria-invalid]').forEach(field => field.removeAttribute('aria-invalid'));
+        for (const [field] of entryFieldErrors()) setFieldError(field, '');
         linkMode.value = ticketId ? 'existing' : 'none';
         editorHeading.textContent = item ? 'Edit time entry' : 'New time entry';
         duplicateEntry.hidden = deleteEntry.hidden = !item;
@@ -1238,12 +1384,13 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
     function openEditor(item = null, ticket = null, day = null, selection = null) {
         if (busy || editor.open || !getProjects().length) return;
         const ticketId = fillEditor(item, ticket, day, selection);
-        const focusTarget = item && phone.matches ? editorHeading : entryTitle;
+        const focusTarget = phone.matches ? editorHeading : entryTitle;
         focusTarget.setAttribute('autofocus', '');
         positionEditor();
         editor.showModal();
         editorBody.scrollTop = 0;
         focusTarget.removeAttribute('autofocus');
+        void syncEditorPlanner({ reveal: true });
         if (item && ticketId && ticket?.id !== ticketId) loadSelectedTicket(item, ticketId);
     }
 
@@ -1284,6 +1431,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         for (const control of [...customControls, ...calendarActions, calendarDate.closest('date-picker'),
             projectFilter]) control.disabled = value;
         calendar.setBusy(value);
+        entryPlanner.setBusy(value || plannerLoading);
         updateLinkMode();
         onBusy();
     }
@@ -1359,27 +1507,42 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         }
     }
 
+    function entryFieldErrors(start, end) {
+        const startDate = readDate(entryStart.value);
+        const endDate = readDate(entryEnd.value);
+        return [
+            [entryTitle, textFieldError(entryTitle, 'Activity title')],
+            [entryStart, !startDate ? 'Enter a start date in YYYY-MM-DD format.' : ''],
+            [startClock, startDate && !start ? 'Enter a valid local start time (24-hour HH:MM).' : ''],
+            [entryEnd, !endDate ? 'Enter an end date in YYYY-MM-DD format.' : ''],
+            [endClock, endDate && !end ? 'Enter a valid local end time (24-hour HH:MM).'
+                : start && end && end <= start ? 'End must be after start.' : ''],
+            [entryProject, !entryProject.value ? 'Choose a project.' : ''],
+            [ticketSearch, linkMode.value === 'existing' && !selectedTicket ? 'Choose a ticket.' : ''],
+            [ticketNumber, linkMode.value === 'number' && !ticketNumber.value.trim() ? 'Enter a ticket number.' : '']
+        ];
+    }
+
+    function refreshEntryErrors() {
+        for (const [field, error] of entryFieldErrors(...readEditorTimes())) {
+            if (field.hasAttribute('aria-invalid')) setFieldError(field, error);
+        }
+    }
+
     form.addEventListener('submit', event => {
         event.preventDefault();
         if (busy) return;
-
+        if (plannerDay && !readDate(plannerDate.value)) {
+            changePlannerDate();
+            plannerDate.focus();
+            return;
+        }
         const [start, end] = readEditorTimes();
-        const invalid = [
-            [!entryTitle.value.trim(), entryTitle, 'Enter an activity title.'],
-            [!readDate(entryStart.value), entryStart, 'Enter a start date in YYYY-MM-DD format.'],
-            [!start, startClock, 'Enter a valid local start time (24-hour HH:MM).'],
-            [!readDate(entryEnd.value), entryEnd, 'Enter an end date in YYYY-MM-DD format.'],
-            [!end, endClock, 'Enter a valid local end time (24-hour HH:MM).'],
-            [end <= start, endClock, 'End must be after start.'],
-            [!entryProject.value, entryProject, 'Choose a project.'],
-            [linkMode.value === 'existing' && !selectedTicket, ticketSearch, 'Choose a ticket.'],
-            [linkMode.value === 'number' && !ticketNumber.value.trim(), ticketNumber, 'Enter a ticket number.']
-        ].find(([failed]) => failed);
-        if (invalid) {
-            const [, field, error] = invalid;
-            field.setAttribute('aria-invalid', 'true');
-            field.focus();
-            message(entryFeedback, error, true);
+        const invalid = entryFieldErrors(start, end).filter(([field, error]) => setFieldError(field, error));
+        if (invalid.length) {
+            if (invalid.some(([field]) => exactTimes.contains(field))) exactTimes.open = true;
+            message(entryFeedback, '');
+            invalid[0][0].focus();
             return;
         }
 
@@ -1426,6 +1589,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
                 return;
             }
             const ticketId = fillEditor(current);
+            void syncEditorPlanner({ reveal: true, reload: true });
             if (ticketId) loadSelectedTicket(current, ticketId);
             message(entryFeedback, 'Latest saved entry loaded.');
         } catch (error) {
@@ -1459,6 +1623,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         editorHeading.textContent = 'Duplicate time entry';
         editorHeading.focus({ preventScroll: true });
         editorBody.scrollTop = 0;
+        void syncEditorPlanner();
         message(entryFeedback, 'Review the copy before saving.');
     }
     duplicateEntry.addEventListener('click', startEntryCopy);
@@ -1481,11 +1646,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
             return;
         }
         const movedEnd = new Date(moved.getTime() + (end - start));
-        presetEnd = movedEnd.toISOString();
-        fillInstant(entryStart, startClock, moved);
-        fillInstant(entryEnd, endClock, movedEnd);
-        for (const field of [entryStart, startClock, entryEnd, endClock]) field.removeAttribute('aria-invalid');
-        updateDuration();
+        applyEditorSlot(moved, movedEnd, true);
         message(entryFeedback, 'Copy moved to today.');
     });
 
@@ -1506,7 +1667,19 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         event.preventDefault();
         requestEditorClose();
     });
-    editor.addEventListener('close', cancelLookup);
+    function resetEditorPlanner() {
+        plannerRequest++;
+        plannerDay = '';
+        plannerItems = [];
+        plannerLoading = false;
+        entryPlanner.clear();
+        entryPlanner.setBusy(false);
+    }
+    editor.addEventListener('close', () => {
+        if (editor.open) return;
+        cancelLookup();
+        resetEditorPlanner();
+    });
     newEntry.addEventListener('click', () => openEditor());
     form.addEventListener('keydown', event => {
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing && !busy) {
@@ -1550,9 +1723,10 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
     function startHistoryEdit() {
         historyEditBase = historyTicket;
         historyTitleInput.value = historyTicket.title;
-        historyStatusPicker.value = historyTicket.status;
+        historyStatus.value = historyTicket.status;
         historyBlockInput.value = historyTicket.blockedNote ?? '';
         setHistoryBlocked(historyTicket.blocked);
+        for (const [field] of historyFieldErrors()) setFieldError(field, '');
         showHistoryEdit(true);
         historyTitleInput.focus();
         historyTitleInput.select();
@@ -1573,6 +1747,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
     historyBlockedButton.addEventListener('click', () => {
         const blocked = historyBlockedButton.getAttribute('aria-pressed') !== 'true';
         setHistoryBlocked(blocked);
+        refreshHistoryErrors();
         if (blocked) historyBlockInput.focus();
     });
 
@@ -1592,6 +1767,22 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         }
     });
 
+    function historyFieldErrors() {
+        const blocked = historyBlockedButton.getAttribute('aria-pressed') === 'true';
+        return [
+            [historyTitleInput, textFieldError(historyTitleInput, 'Ticket title')],
+            [historyBlockedButton, blocked && historyStatus.value === 'DONE' ? 'Unblock the ticket before marking it Done.' : ''],
+            [historyBlockInput, blocked && !historyBlockInput.value.trim() ? 'Enter a blocking reason.' : '']
+        ];
+    }
+
+    function refreshHistoryErrors() {
+        for (const [field, error] of historyFieldErrors()) {
+            if (field.hasAttribute('aria-invalid')) setFieldError(field, error);
+        }
+    }
+
+    historyTicketForm.addEventListener('input', refreshHistoryErrors);
     historyTicketForm.addEventListener('submit', async event => {
         event.preventDefault();
         if (historyTicketForm.hasAttribute('aria-busy')) return;
@@ -1599,23 +1790,14 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         const blocked = historyBlockedButton.getAttribute('aria-pressed') === 'true';
         const values = {
             title: historyTitleInput.value.trim(),
-            status: historyStatusPicker.value,
+            status: historyStatus.value,
             blocked,
             blockedNote: blocked ? historyBlockInput.value.trim() : null
         };
-        if (!values.title) {
-            historyEditMessage('Enter a ticket title.', true);
-            historyTitleInput.focus();
-            return;
-        }
-        if (blocked && values.status === 'DONE') {
-            historyEditMessage('Unblock the ticket before marking it Done.', true);
-            historyBlockedButton.focus();
-            return;
-        }
-        if (blocked && !values.blockedNote) {
-            historyEditMessage('Enter a blocking reason.', true);
-            historyBlockInput.focus();
+        const invalid = historyFieldErrors().filter(([field, error]) => setFieldError(field, error));
+        if (invalid.length) {
+            historyEditMessage('');
+            invalid[0][0].focus();
             return;
         }
         const changes = Object.fromEntries(Object.entries(values).filter(([field, value]) => value !== original[field]));
@@ -1623,8 +1805,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
             cancelHistoryEdit();
             return;
         }
-        const controls = [...historyTicketForm.querySelectorAll('button, textarea, project-picker')]
-            .filter(control => !control.closest('project-picker') || control === historyStatusPicker);
+        const controls = [...historyTicketForm.querySelectorAll('button, textarea, input')];
         controls.push(closeHistory);
         historyTicketForm.setAttribute('aria-busy', 'true');
         controls.forEach(control => { control.disabled = true; });
@@ -1740,7 +1921,9 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         clearTimeout(searchTimer);
         clearTimeout(lookupTimer);
         entry = copySource = editorBaseline = null;
+        presetStart = null;
         presetEnd = null;
+        resetEditorPlanner();
         entries = [];
         entriesReady = false;
         historyTicket = null;
