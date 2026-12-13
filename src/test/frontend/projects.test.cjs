@@ -472,7 +472,15 @@ test('opens a project ticket directory, filters historical tickets and reports p
     const view = page.getByRole('region', { name: 'Tickets', exact: true });
     await expect(view.getByRole('heading', { name: 'Tickets' })).toBeFocused();
     await expect(view.getByText('1–25 of 26 tickets')).toBeVisible();
-    await view.getByRole('checkbox', { name: 'Select Assigned task', exact: true }).check();
+    const assigned = view.getByRole('checkbox', { name: 'Select Assigned task', exact: true });
+    const selectPage = view.getByRole('checkbox', { name: 'Select all tickets on this page' });
+    await expect(assigned).toHaveCSS('border-radius', '4px');
+    await expect(assigned).toHaveCSS('background-image', 'none');
+    await assigned.press('Space');
+    await expect(assigned).toBeChecked();
+    await expect(assigned).toHaveCSS('background-image', /data:image\/svg/);
+    await expect(selectPage).toHaveJSProperty('indeterminate', true);
+    await expect(selectPage).toHaveCSS('background-image', /linear-gradient/);
     await view.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(view.getByText('26 of 26 tickets')).toBeVisible();
     await view.getByRole('checkbox', { name: /Select ARCH-25/ }).check();
@@ -493,7 +501,9 @@ test('opens a project ticket directory, filters historical tickets and reports p
     assert.deepEqual(state.writes.map(write => [write.id, write.method]).sort(),
         [[assignedId, 'DELETE'], [archived[24].id, 'DELETE']].sort());
 
-    await view.getByRole('radio', { name: 'Done', exact: true }).check();
+    const done = view.getByRole('radio', { name: 'Done', exact: true });
+    await done.check();
+    await expect(done).toHaveCSS('background-image', /radial-gradient/);
     await view.getByRole('searchbox', { name: 'Search tickets' }).fill('ARCH-25');
     await expect(view.getByText('1 of 1 ticket')).toBeVisible();
     await view.getByRole('button', { name: 'Archived task 25', exact: true }).click();
