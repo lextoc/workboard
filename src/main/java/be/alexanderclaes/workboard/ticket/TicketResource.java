@@ -8,6 +8,8 @@ import io.quarkus.security.Authenticated;
 import jakarta.persistence.EntityManager;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -16,7 +18,9 @@ import jakarta.persistence.LockModeType;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -51,12 +55,12 @@ public class TicketResource {
     public record SearchRequest(
             List<UUID> ids, UUID projectId, String q, TicketStatus status,
             boolean includeOlderDone, Integer page, Integer pageSize,
-            boolean includeTimeTotals, boolean newestFirst
+            boolean includeTimeTotals, boolean newestFirst, boolean includeBoardOrder
     ) {}
 
     public record SearchResponse(
             List<TicketResponse> items, long total, int page, int pageSize,
-            List<TicketTimeTotalResponse> timeTotals
+            List<TicketTimeTotalResponse> timeTotals, Map<TicketStatus, List<UUID>> boardOrder
     ) {}
 
     @POST
@@ -72,7 +76,8 @@ public class TicketResource {
         UUID projectId = request.projectId() == null ? null
                 : requireOwnedProjectId(request.projectId().toString(), ownerId);
         if (request.ids() != null && request.ids().isEmpty()) {
-            return new SearchResponse(List.of(), 0, 1, request.page() != null || request.pageSize() != null ? size : 0, List.of());
+            return new SearchResponse(List.of(), 0, 1, request.page() != null || request.pageSize() != null ? size : 0,
+                    List.of(), requestedBoardOrder(request, ownerId));
         }
 
         var where = new StringBuilder(" FROM Ticket t WHERE t.owner.id = :ownerId");
@@ -122,7 +127,77 @@ public class TicketResource {
         }
         var items = tickets.getResultList().stream().map(TicketResponse::from).toList();
         return new SearchResponse(items, paginated ? total : items.size(), page,
-                paginated ? size : items.size(), request.includeTimeTotals() ? timeTotals(items) : List.of());
+                paginated ? size : items.size(), request.includeTimeTotals() ? timeTotals(items) : List.of(),
+                requestedBoardOrder(request, ownerId));
+    }
+
+    private Map<TicketStatus, List<UUID>> requestedBoardOrder(SearchRequest request, UUID ownerId) {
+        return request.includeBoardOrder() ? entityManager.find(AppUser.class, ownerId).boardOrder() : Map.of();
+    }
+
+    public record BoardPositionRequest(@NotNull TicketStatus status, UUID beforeId) {}
+
+    public record BoardPositionResponse(TicketResponse ticket, Map<TicketStatus, List<UUID>> boardOrder) {}
+
+    public record BoardOrderImport(@NotNull Map<TicketStatus, List<@NotNull UUID>> lanes) {}
+
+    @Transactional
+    @PUT
+    @Path("/{id}/board-position")
+    public BoardPositionResponse positionTicket(
+            @PathParam("id") UUID id, @NotNull @Valid BoardPositionRequest request
+    ) {
+        if (id.equals(request.beforeId())) throw badRequest("Choose a different ticket as the drop target.");
+        Ticket ticket = requireOwnedTicket(id, LockModeType.PESSIMISTIC_WRITE);
+        AppUser owner = entityManager.find(AppUser.class, currentUser.id(), LockModeType.PESSIMISTIC_WRITE);
+        TicketStatus lane = request.status();
+        var ordered = new ArrayList<>(orderedLaneIds(owner, lane, owner.boardOrder().getOrDefault(lane, List.of())));
+        ordered.remove(id);
+        int destination = request.beforeId() == null ? ordered.size() : ordered.indexOf(request.beforeId());
+        if (destination < 0) throw conflict("That drop target is no longer in the destination column. Refresh the board and try again.");
+
+        if (ticket.getStatus() != lane) {
+            try {
+                ticket.changeState(lane, ticket.isBlocked(),
+                        ticket.getBlockedNote() == null ? null : new BlockedNote(ticket.getBlockedNote()), clock.instant());
+            } catch (IllegalArgumentException ex) {
+                throw badRequest(ex.getMessage());
+            }
+        }
+        ordered.add(destination, id);
+        owner.orderBoardLane(lane, ordered);
+        return new BoardPositionResponse(TicketResponse.from(ticket), owner.boardOrder());
+    }
+
+    @Transactional
+    @PUT
+    @Path("/board-order")
+    public Map<TicketStatus, List<UUID>> importBoardOrder(@NotNull @Valid BoardOrderImport request) {
+        AppUser owner = entityManager.find(AppUser.class, currentUser.id(), LockModeType.PESSIMISTIC_WRITE);
+        if (!owner.hasBoardOrder()) {
+            request.lanes().forEach((lane, ids) -> {
+                if (ids != null && !ids.isEmpty()) {
+                    var existing = orderedLaneIds(owner, lane, ids);
+                    if (ids.stream().anyMatch(existing::contains)) owner.orderBoardLane(lane, existing);
+                }
+            });
+        }
+        return owner.boardOrder();
+    }
+
+    private List<UUID> orderedLaneIds(AppUser owner, TicketStatus lane, List<UUID> preferred) {
+        var remaining = new LinkedHashSet<>(entityManager.createQuery("""
+            SELECT t.id FROM Ticket t WHERE t.owner.id = :owner AND t.status = :lane ORDER BY t.id
+            """, UUID.class)
+                .setParameter("owner", owner.getId())
+                .setParameter("lane", lane)
+                .getResultList());
+        var ordered = new ArrayList<UUID>();
+        preferred.forEach(id -> {
+            if (remaining.remove(id)) ordered.add(id);
+        });
+        ordered.addAll(remaining);
+        return ordered;
     }
 
     private List<TicketTimeTotalResponse> timeTotals(List<TicketResponse> tickets) {
