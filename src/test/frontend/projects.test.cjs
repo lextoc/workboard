@@ -82,13 +82,13 @@ async function workspace(t, options = {}) {
     await page.route('**/api/**', async route => {
         const request = route.request();
         const url = new URL(request.url());
-        const [, , resource, id, action] = url.pathname.split('/');
+        const [, , resource, id] = url.pathname.split('/');
         const method = request.method();
         const data = request.postDataJSON();
-        state.requests.push({ resource, id, method, headers: request.headers() });
+        state.requests.push({ resource, id, method, data, headers: request.headers() });
         if (method !== 'GET' && resource !== 'auth') {
             assert.equal(request.headers()['x-workboard-request'], '1');
-            state.writes.push({ resource, id, method, data });
+            if (id !== "search") state.writes.push({ resource, id, method, data });
         }
         const reply = (body, status = 200) => route.fulfill({ status, json: body });
         if (resource === 'auth') {
@@ -118,7 +118,7 @@ async function workspace(t, options = {}) {
         if (!state.authenticated) return route.fulfill({ status: 401 });
         if (resource === 'projects') {
             if (options.projectsUnavailable || state.projectsUnavailable) return reply({ message: 'Not found' }, 404);
-            if (method === 'GET') return reply(state.projects);
+            if (id === 'search' && method === 'POST') return reply({ items: state.projects, total: state.projects.length });
             if (method === 'POST' || method === 'PUT') {
                 if (!data.name.trim()) return reply({ message: 'Project name cannot be blank.' }, 400);
                 if (data.name.length > 200) return reply({
@@ -146,10 +146,15 @@ async function workspace(t, options = {}) {
                 return route.fulfill({ status: 204 });
             }
         }
-        if (resource === 'time-entries' && method === 'GET') {
-            const start = Date.parse(url.searchParams.get('start'));
-            const end = Date.parse(url.searchParams.get('end'));
-            return reply((state.timeEntries ?? []).filter(entry => Date.parse(entry.startTime) < end && Date.parse(entry.endTime) > start));
+        if (resource === 'time-entries' && id === 'search' && method === 'POST') {
+            const items = (state.timeEntries ?? []).filter(entry =>
+                (!data.ticketIds || data.ticketIds.includes(entry.ticketId))
+                && (!data.start || Date.parse(entry.endTime) > Date.parse(data.start))
+                && (!data.end || Date.parse(entry.startTime) < Date.parse(data.end)));
+            if (data.newestFirst) items.sort((a, b) => Date.parse(b.startTime) - Date.parse(a.startTime));
+            const durationMilliseconds = items.reduce((sum, entry) =>
+                sum + Date.parse(entry.endTime) - Date.parse(entry.startTime), 0);
+            return reply({ items, total: items.length, durationMilliseconds });
         }
         if (resource === 'time-entries' && method === 'POST') {
             const entry = { ...data, id: 'new-editor-entry', version: 0 };
@@ -164,34 +169,19 @@ async function workspace(t, options = {}) {
         }
         if (resource === 'tickets') {
             const lookupTickets = [...state.tickets, ...(state.historicalTickets ?? [])];
-            if (method === 'GET' && !id && url.searchParams.has('page')) {
-                const project = url.searchParams.get('projectId');
-                const status = url.searchParams.get('status');
-                const query = (url.searchParams.get('q') ?? '').toLowerCase();
-                const matching = lookupTickets.filter(ticket => ticket.projectId === project
-                    && (!status || ticket.status === status)
+            if (id === 'search' && method === 'POST') {
+                const query = (data.q ?? '').toLowerCase();
+                const source = data.includeOlderDone ? lookupTickets : state.tickets;
+                const matching = source.filter(ticket =>
+                    (!data.ids || data.ids.includes(ticket.id))
+                    && (!data.projectId || ticket.projectId === data.projectId)
+                    && (!data.status || ticket.status === data.status)
                     && [ticket.title, ticket.externalTicketNumber].some(value => value?.toLowerCase().includes(query)));
-                const size = Number(url.searchParams.get('pageSize'));
-                const currentPage = Math.min(Number(url.searchParams.get('page')), Math.max(1, Math.ceil(matching.length / size)));
-                return route.fulfill({
-                    json: matching.slice((currentPage - 1) * size, currentPage * size).map(ticketResponse),
-                    headers: { 'X-Page': String(currentPage), 'X-Total-Count': String(matching.length) }
-                });
+                const size = data.pageSize ?? Math.max(1, matching.length);
+                const page = Math.min(data.page ?? 1, Math.max(1, Math.ceil(matching.length / size)));
+                const items = matching.slice((page - 1) * size, page * size).map(ticketResponse);
+                return reply({ items, page, total: matching.length, timeTotals: [] });
             }
-            if (method === 'GET' && id === 'time-totals') return reply([]);
-            if (method === 'GET' && id === 'lookup') {
-                const search = (url.searchParams.get('q') ?? '').toLowerCase();
-                return reply(lookupTickets.filter(ticket => ticket.projectId === url.searchParams.get('projectId')
-                    && [ticket.title, ticket.externalTicketNumber].some(value => value?.toLowerCase().includes(search))));
-            }
-            if (method === 'GET' && action === 'time-entries') {
-                const entries = (state.timeEntries ?? []).filter(entry => entry.ticketId === id);
-                const durationMilliseconds = entries.reduce((sum, entry) =>
-                    sum + Date.parse(entry.endTime) - Date.parse(entry.startTime), 0);
-                return reply({ ticketId: id, durationMilliseconds, entries });
-            }
-            if (method === 'GET') return reply(id ? ticketResponse(lookupTickets.find(ticket => ticket.id === id))
-                : state.tickets.map(ticketResponse));
             if (method === 'POST') {
                 const ticket = {
                     ...data, id: '00000000-0000-0000-0000-000000000013',
@@ -1642,7 +1632,7 @@ test('centers Workboard search and opens pages, projects, actions, and historica
 
     await expectCentered();
     await capture(page, 'command-palette-trigger');
-    const entryReads = () => state.requests.filter(request => request.resource === 'time-entries' && request.method === 'GET').length;
+    const entryReads = () => state.requests.filter(request => request.resource === 'time-entries' && request.id === 'search').length;
     await trigger.click();
     assert.equal(entryReads(), 0);
     await capture(page, 'command-palette-desktop');
@@ -1783,7 +1773,7 @@ test('exports a filtered period with clipped intervals, a preview, and complete 
     await expect(dialog.getByRole('textbox', { name: 'Last date' })).toHaveValue('2026-09-15');
     await expect(dialog.getByRole('status')).toContainText('2 entries · 75 minutes');
     await expect(dialog.getByRole('cell', { name: 'ARCH-123', exact: true })).toHaveCount(2);
-    assert.equal(state.requests.filter(item => item.resource === 'tickets' && item.method === 'GET' && item.id === historicalId).length, 0);
+    assert.equal(state.requests.filter(item => item.resource === 'tickets' && item.id === 'search' && item.data.ids?.includes(historicalId)).length, 0);
     await capture(page, 'timesheets-export-mobile');
 
     await dialog.getByText('Projects, columns, and date format').click();
@@ -2008,7 +1998,7 @@ test('configures project ticket links and opens numbered tickets from the board 
     await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.setViewportSize({ width: 1000, height: 900 });
     await expect(calendarLink.locator('.external-ticket-number')).toBeHidden();
-    assert.ok((await calendarLink.boundingBox()).width <= 20);
+    await expect.poll(async () => (await calendarLink.boundingBox())?.width ?? Infinity).toBeLessThanOrEqual(20);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole('button', { name: 'Calendar options' }).click();
     await page.getByRole('button', { name: 'Month', exact: true }).click();
@@ -2141,11 +2131,22 @@ test('keeps every Timesheets day and entry readable in a year-long range', async
         }));
     assert.equal(first.top, second.top);
     assert.ok(second.x > first.x);
-    assert.ok(third.top >= Math.max(first.bottom, second.bottom));
+    assert.equal(third.top, second.top);
+    assert.ok(third.x > second.x);
     for (const day of [first, second, third]) assert.ok(day.bottom >= day.lastEntryBottom);
     await capture(page, 'timesheets-year-range');
-    await entries.evaluate(node => { node.scrollTop = node.scrollHeight; });
     const lastEdit = entries.getByRole('button', { name: 'Edit time entry: Historical activity 838', exact: true });
+    for (const width of [1920, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        const scroll = await entries.evaluate(node => {
+            node.scrollLeft = node.scrollWidth;
+            return { left: node.scrollLeft, top: node.scrollTop };
+        });
+        assert.ok(scroll.left > 0);
+        assert.equal(scroll.top, 0);
+        await expect(lastEdit).toBeInViewport();
+        assert.equal(await page.evaluate(() => window.scrollX), 0);
+    }
     await expect(lastEdit).toBeInViewport();
     await lastEdit.click();
     await expect(page.getByRole('dialog', { name: 'Edit time entry' }).getByLabel('Activity title'))
@@ -2333,7 +2334,8 @@ test('keeps each context bar flush and scrolls dense content inside the viewport
             }
             if (label === 'Board') continue;
             const scrollPane = label === 'Calendar' ? page.locator('#time-calendar-viewport')
-                : label === 'Projects' && width > 800 ? page.locator('#project-directory-panel') : workspaceContent;
+                : label === 'Projects' && width > 800 ? page.locator('#project-directory-panel')
+                    : label === 'Timesheets' ? card : workspaceContent;
             const moved = await scrollPane.evaluate(node => {
                 const before = node.scrollTop;
                 node.scrollTop = before ? 0 : node.scrollHeight;

@@ -551,15 +551,25 @@ main:has(> .auth-panel:not([hidden]) :is(#auth-form, #retry-session):not([hidden
 .time-entries { display: grid; }
 #time-entries {
     flex: 1;
-    grid-auto-rows: max-content;
-    align-content: start;
+    grid-auto-flow: column;
+    grid-auto-columns: min(90%, 28rem);
+    grid-template-rows: minmax(0, 1fr);
+    align-items: start;
     min-height: 0;
     gap: var(--workspace-gutter);
     margin: calc(-1 * var(--card-shadow-space));
     padding: var(--card-shadow-space);
-    overflow: auto;
+    overflow-x: auto;
+    overflow-y: hidden;
     overscroll-behavior: contain;
 }
+#time-entries:has(> :only-child) { grid-auto-columns: 100%; }
+#time-entries > .time-day {
+    max-block-size: 100%;
+    overflow-y: auto;
+    scroll-padding-block-start: 3rem;
+}
+#time-entries .time-day-heading { position: sticky; inset-block-start: 0; z-index: 1; }
 .time-day {
     overflow: hidden;
     border: 1px solid #e8e8ed;
@@ -1237,9 +1247,6 @@ button.palette-result:focus-visible { outline-offset: -2px; }
     border-top: 1px solid var(--border);
     color: var(--muted);
     font-size: var(--type-small);
-}
-@media (min-width: 1600px) {
-    #time-entries { grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); align-items: start; }
 }
 @media (max-width: 560px) {
     #command-palette { inset-block-start: var(--space-2); }

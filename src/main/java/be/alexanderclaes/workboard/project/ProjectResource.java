@@ -11,6 +11,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.persistence.LockModeType;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -26,18 +27,47 @@ public class ProjectResource {
     @Inject
     CurrentUser currentUser;
 
-    @GET
-    public List<ProjectResponse> getProjects() {
-        return entityManager.createQuery("""
-            SELECT p FROM Project p
-            WHERE p.owner.id = :userId
-            ORDER BY p.id ASC
-            """, Project.class)
-                    .setParameter("userId", currentUser.id())
-                    .getResultList()
-                    .stream()
-                    .map(ProjectResponse::from)
-                    .toList();
+    public record SearchRequest(List<UUID> ids, String q, Integer page, Integer pageSize) {}
+
+    public record SearchResponse(List<ProjectResponse> items, long total, int page, int pageSize) {}
+
+    @POST
+    @Path("/search")
+    public SearchResponse search(SearchRequest request) {
+        if (request == null) throw new BadRequestException("Request body is required.");
+        boolean paginated = request.page() != null || request.pageSize() != null;
+        int page = request.page() == null ? 1 : request.page();
+        int size = request.pageSize() == null ? 25 : request.pageSize();
+        if (size < 1 || size > 100 || page < 1 || page > Integer.MAX_VALUE / size) {
+            throw new BadRequestException("Invalid page or page size.");
+        }
+        if (request.ids() != null && request.ids().isEmpty()) {
+            return new SearchResponse(List.of(), 0, 1, paginated ? size : 0);
+        }
+
+        var jpql = new StringBuilder(" FROM Project p WHERE p.owner.id = :userId");
+        var parameters = new LinkedHashMap<String, Object>();
+        parameters.put("userId", currentUser.id());
+        if (request.ids() != null) {
+            jpql.append(" AND p.id IN :ids");
+            parameters.put("ids", request.ids());
+        }
+        if (request.q() != null && !request.q().isBlank()) {
+            jpql.append(" AND LOCATE(LOWER(:q), LOWER(p.name)) > 0");
+            parameters.put("q", request.q().strip());
+        }
+        var query = entityManager.createQuery("SELECT p" + jpql + " ORDER BY p.id ASC", Project.class);
+        parameters.forEach(query::setParameter);
+        long total = -1;
+        if (paginated) {
+            var count = entityManager.createQuery("SELECT COUNT(p)" + jpql, Long.class);
+            parameters.forEach(count::setParameter);
+            total = count.getSingleResult();
+            page = (int) Math.min(page, Math.max(1, (total + size - 1) / size));
+            query.setFirstResult((page - 1) * size).setMaxResults(size);
+        }
+        var items = query.getResultList().stream().map(ProjectResponse::from).toList();
+        return new SearchResponse(items, paginated ? total : items.size(), page, paginated ? size : items.size());
     }
 
     @POST

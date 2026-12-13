@@ -18,7 +18,6 @@ import static org.hamcrest.Matchers.not;
 
 @QuarkusTest
 class TicketLookupTest extends AuthenticatedApiTest {
-    private static final String PATH = "/api/tickets/lookup";
 
     @Inject
     MutableClock clock;
@@ -44,19 +43,19 @@ class TicketLookupTest extends AuthenticatedApiTest {
             String newer = createTicket(projectId, "Followed up on ABC-123 for 100 hours allocation");
             createTicket(otherProject, "Prepared 100% allocation for ABC-123");
 
-            given().get("/api/tickets").then().statusCode(200)
-                    .body("id", not(hasItem(finished)));
-            given().queryParam("projectId", projectId).queryParam("q", " abc-123 ")
-                    .get(PATH).then().statusCode(200)
-                    .body("id", equalTo(List.of(finished, newer)))
-                    .body("[0].externalTicketNumber", equalTo("ABC-123"))
-                    .body("[0].status", equalTo("DONE"));
-            given().queryParam("projectId", projectId).queryParam("q", "100% ALLOCATION")
-                    .get(PATH).then().statusCode(200)
-                    .body("id", equalTo(List.of(finished)))
-                    .body("[0].title", equalTo("Prepared 100% allocation"));
-            given().queryParam("projectId", projectId).get(PATH).then().statusCode(200)
-                    .body("id", equalTo(List.of(newer, finished)));
+            given().body(Map.of()).post("/api/tickets/search").then().statusCode(200)
+                    .body("items.id", not(hasItem(finished)));
+            given()
+                    .body(Map.of("projectId", projectId, "q", " abc-123 ", "includeOlderDone", true, "newestFirst", true, "pageSize", 50)).post("/api/tickets/search").then().statusCode(200)
+                    .body("items.id", equalTo(List.of(finished, newer)))
+                    .body("items[0].externalTicketNumber", equalTo("ABC-123"))
+                    .body("items[0].status", equalTo("DONE"));
+            given()
+                    .body(Map.of("projectId", projectId, "q", "100% ALLOCATION", "includeOlderDone", true, "newestFirst", true, "pageSize", 50)).post("/api/tickets/search").then().statusCode(200)
+                    .body("items.id", equalTo(List.of(finished)))
+                    .body("items[0].title", equalTo("Prepared 100% allocation"));
+            given().body(Map.of("projectId", projectId, "includeOlderDone", true, "newestFirst", true, "pageSize", 50)).post("/api/tickets/search").then().statusCode(200)
+                    .body("items.id", equalTo(List.of(newer, finished)));
         } finally {
             clock.set(null);
         }
@@ -79,30 +78,28 @@ class TicketLookupTest extends AuthenticatedApiTest {
             given().body(Map.of("title", "Outside 100% allocation", "status", "DONE", "projectId", otherProject))
                     .post("/api/tickets").then().statusCode(201);
 
-            given().queryParam("projectId", projectId).queryParam("status", "DONE").get("/api/tickets")
-                    .then().statusCode(200).body("id", equalTo(List.of(newer)));
+            given().body(Map.of("projectId", projectId, "status", "DONE")).post("/api/tickets/search")
+                    .then().statusCode(200).body("items.id", equalTo(List.of(newer)));
 
             for (int page = 1; page <= 2; page++) {
-                given().queryParam("projectId", projectId).queryParam("status", "DONE")
-                        .queryParam("q", " 100% ALLOCATION ").queryParam("includeOlderDone", true)
-                        .queryParam("page", page).queryParam("pageSize", 1)
-                        .get("/api/tickets").then().statusCode(200)
-                        .header("X-Total-Count", "2").header("X-Page", Integer.toString(page)).header("X-Page-Size", "1")
-                        .body("id", equalTo(List.of(page == 1 ? newer : older)));
+                given()
+                        .body(Map.of("projectId", projectId, "status", "DONE", "q", " 100% ALLOCATION ", "includeOlderDone", true, "page", page, "pageSize", 1)).post("/api/tickets/search").then().statusCode(200)
+                        .body("total", equalTo(2)).body("page", equalTo(page)).body("pageSize", equalTo(1))
+                        .body("items.id", equalTo(List.of(page == 1 ? newer : older)));
             }
-            given().queryParam("page", 0).get("/api/tickets").then().statusCode(400);
-            given().queryParam("pageSize", 101).get("/api/tickets").then().statusCode(400);
-            given().queryParam("status", "UNKNOWN").get("/api/tickets").then().statusCode(400);
+            given().body(Map.of("page", 0)).post("/api/tickets/search").then().statusCode(400);
+            given().body(Map.of("pageSize", 101)).post("/api/tickets/search").then().statusCode(400);
+            given().body(Map.of("status", "UNKNOWN")).post("/api/tickets/search").then().statusCode(400);
         } finally {
             clock.set(null);
         }
     }
 
     @Test
-    void rejectsMissingOrInvalidProjectAndReturnsNotFoundForAnUnknownProject() {
-        given().get(PATH).then().statusCode(400);
-        given().queryParam("projectId", "not-a-uuid").get(PATH).then().statusCode(400);
-        given().queryParam("projectId", UUID.randomUUID().toString()).get(PATH).then().statusCode(404);
+    void rejectsInvalidProjectAndReturnsNotFoundForAnUnknownProject() {
+        given().body(Map.of("projectId", "not-a-uuid", "includeOlderDone", true, "newestFirst", true, "pageSize", 50)).post("/api/tickets/search").then().statusCode(400);
+        given().body(Map.of("projectId", UUID.randomUUID()))
+                .post("/api/tickets/search").then().statusCode(404);
     }
 
     @Test
@@ -117,11 +114,10 @@ class TicketLookupTest extends AuthenticatedApiTest {
         try {
             String session = anonymous().body(credentials).post("/api/auth/login")
                     .then().statusCode(200).extract().cookie("workboard-session");
-            anonymous().cookie("workboard-session", session).queryParam("projectId", projectId)
-                    .get(PATH).then().statusCode(404);
-            anonymous().cookie("workboard-session", session).queryParam("projectId", projectId)
-                    .queryParam("includeOlderDone", true).get("/api/tickets").then().statusCode(404);
-            anonymous().queryParam("projectId", projectId).get(PATH).then().statusCode(401);
+            anonymous().cookie("workboard-session", session)
+                    .body(Map.of("projectId", projectId, "includeOlderDone", true, "newestFirst", true, "pageSize", 50)).post("/api/tickets/search").then().statusCode(404);
+            anonymous().cookie("workboard-session", session).body(Map.of("projectId", projectId, "includeOlderDone", true)).post("/api/tickets/search").then().statusCode(404);
+            anonymous().body(Map.of("projectId", projectId, "includeOlderDone", true, "newestFirst", true, "pageSize", 50)).post("/api/tickets/search").then().statusCode(401);
         } finally {
             QuarkusTransaction.requiringNew().run(() -> {
                 authEntityManager.createQuery("DELETE FROM UserSession s WHERE s.user.id = :id")

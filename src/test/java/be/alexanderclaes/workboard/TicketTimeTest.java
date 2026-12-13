@@ -16,8 +16,6 @@ import static org.hamcrest.Matchers.equalTo;
 
 @QuarkusTest
 class TicketTimeTest extends AuthenticatedApiTest {
-    private static final String HISTORY = "/api/tickets/{id}/time-entries";
-    private static final String TOTALS = "/api/tickets/time-totals";
 
     @Inject
     MutableClock clock;
@@ -32,24 +30,44 @@ class TicketTimeTest extends AuthenticatedApiTest {
         var acrossClockChange = logTime(project, ticket, "2026-10-25T02:30:00+02:00", "2026-10-25T02:30:00+01:00");
         logTime(project, null, "2026-10-25T03:00:00Z", "2026-10-25T04:00:00Z");
 
-        given().get(HISTORY, ticket).then().statusCode(200)
-                .body("ticketId", equalTo(ticket))
+        given().body(Map.of("ticketIds", List.of(ticket), "newestFirst", true, "includeDuration", true)).post("/api/time-entries/search").then().statusCode(200)
+                .body("items[0].ticketId", equalTo(ticket))
                 .body("durationMilliseconds", equalTo(6_300_000))
-                .body("entries.id", equalTo(List.of(later.id(), acrossClockChange.id())))
-                .body("entries[0].version", equalTo(later.version()));
-        given().get(HISTORY, emptyTicket).then().statusCode(200)
-                .body("durationMilliseconds", equalTo(0)).body("entries.size()", equalTo(0));
-        given().get(TOTALS).then().statusCode(200)
-                .body("ticketId", equalTo(List.of(ticket)))
-                .body("durationMilliseconds", equalTo(List.of(6_300_000)));
+                .body("items.id", equalTo(List.of(later.id(), acrossClockChange.id())))
+                .body("items[0].version", equalTo(later.version()));
+        given().body(Map.of("ticketIds", List.of(emptyTicket), "newestFirst", true, "includeDuration", true)).post("/api/time-entries/search").then().statusCode(200)
+                .body("durationMilliseconds", equalTo(0)).body("items.size()", equalTo(0));
+        given().body(Map.of("includeTimeTotals", true)).post("/api/tickets/search").then().statusCode(200)
+                .body("timeTotals.ticketId", equalTo(List.of(ticket)))
+                .body("timeTotals.durationMilliseconds", equalTo(List.of(6_300_000)));
 
         given().queryParam("version", later.version()).delete("/api/time-entries/{id}", later.id())
                 .then().statusCode(204);
-        given().get(HISTORY, ticket).then().statusCode(200)
+        given().body(Map.of("ticketIds", List.of(ticket), "newestFirst", true, "includeDuration", true)).post("/api/time-entries/search").then().statusCode(200)
                 .body("durationMilliseconds", equalTo(3_600_000))
-                .body("entries.id", equalTo(List.of(acrossClockChange.id())));
-        given().get(TOTALS).then().statusCode(200)
-                .body("durationMilliseconds", equalTo(List.of(3_600_000)));
+                .body("items.id", equalTo(List.of(acrossClockChange.id())));
+        given().body(Map.of("includeTimeTotals", true)).post("/api/tickets/search").then().statusCode(200)
+                .body("timeTotals.durationMilliseconds", equalTo(List.of(3_600_000)));
+    }
+
+    @Test
+    void searchesMultipleTicketIdsAndTotalsAllMatchesAcrossPages() {
+        String project = createProject();
+        String first = createTicket(project, "TODO");
+        String second = createTicket(project, "DOING");
+        logTime(project, first, "2026-09-15T07:00:00Z", "2026-09-15T08:00:00Z");
+        var newest = logTime(project, second, "2026-09-15T08:00:00Z", "2026-09-15T10:00:00Z");
+        logTime(project, null, "2026-09-15T10:00:00Z", "2026-09-15T12:00:00Z");
+
+        given().body(Map.of("ticketIds", List.of(first, second), "pageSize", 1,
+                        "newestFirst", true, "includeDuration", true))
+                .post("/api/time-entries/search").then().statusCode(200)
+                .body("items.id", equalTo(List.of(newest.id())))
+                .body("total", equalTo(2))
+                .body("durationMilliseconds", equalTo(10_800_000));
+
+        given().body(Map.of("ticketIds", List.of())).post("/api/time-entries/search")
+                .then().statusCode(200).body("total", equalTo(0));
     }
 
     @Test
@@ -61,14 +79,14 @@ class TicketTimeTest extends AuthenticatedApiTest {
             clock.set(now);
             String finished = createTicket(project, "DONE");
             logTime(project, finished, "2026-09-15T07:00:00Z", "2026-09-15T08:30:00Z");
-            given().get(TOTALS).then().statusCode(200)
-                    .body("ticketId", equalTo(List.of(finished)));
+            given().body(Map.of("includeTimeTotals", true)).post("/api/tickets/search").then().statusCode(200)
+                    .body("timeTotals.ticketId", equalTo(List.of(finished)));
 
             clock.set(now.plus(Duration.ofHours(25)));
-            given().get(TOTALS).then().statusCode(200).body("size()", equalTo(0));
-            given().get(HISTORY, finished).then().statusCode(200)
+            given().body(Map.of("includeTimeTotals", true)).post("/api/tickets/search").then().statusCode(200).body("timeTotals.size()", equalTo(0));
+            given().body(Map.of("ticketIds", List.of(finished), "newestFirst", true, "includeDuration", true)).post("/api/time-entries/search").then().statusCode(200)
                     .body("durationMilliseconds", equalTo(5_400_000))
-                    .body("entries.size()", equalTo(1));
+                    .body("items.size()", equalTo(1));
         } finally {
             clock.set(null);
         }
@@ -87,13 +105,13 @@ class TicketTimeTest extends AuthenticatedApiTest {
         try {
             String session = anonymous().body(credentials).post("/api/auth/login")
                     .then().statusCode(200).extract().cookie("workboard-session");
-            anonymous().cookie("workboard-session", session).get(TOTALS)
-                    .then().statusCode(200).body("size()", equalTo(0));
-            anonymous().cookie("workboard-session", session).get(HISTORY, ticket)
-                    .then().statusCode(404);
-            given().get(HISTORY, UUID.randomUUID()).then().statusCode(404);
-            anonymous().get(TOTALS).then().statusCode(401);
-            anonymous().get(HISTORY, ticket).then().statusCode(401);
+            anonymous().cookie("workboard-session", session).body(Map.of("includeTimeTotals", true)).post("/api/tickets/search")
+                    .then().statusCode(200).body("timeTotals.size()", equalTo(0));
+            anonymous().cookie("workboard-session", session).body(Map.of("ticketIds", List.of(ticket), "newestFirst", true, "includeDuration", true)).post("/api/time-entries/search")
+                    .then().statusCode(200).body("total", equalTo(0));
+            given().body(Map.of("ticketIds", List.of(UUID.randomUUID()), "newestFirst", true, "includeDuration", true)).post("/api/time-entries/search").then().statusCode(200).body("total", equalTo(0));
+            anonymous().body(Map.of("includeTimeTotals", true)).post("/api/tickets/search").then().statusCode(401);
+            anonymous().body(Map.of("ticketIds", List.of(ticket), "newestFirst", true, "includeDuration", true)).post("/api/time-entries/search").then().statusCode(401);
         } finally {
             QuarkusTransaction.requiringNew().run(() -> {
                 authEntityManager.createQuery("DELETE FROM UserSession s WHERE s.user.id = :id")

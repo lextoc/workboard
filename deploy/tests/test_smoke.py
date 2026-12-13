@@ -28,8 +28,8 @@ class SmokeTests(unittest.TestCase):
             if method == "POST" and path == "/api/projects":
                 self.name = body["name"]
                 return 201, project_response(self.name)
-            if method == "GET" and path == "/api/projects":
-                return 200, b"[" + project_response(self.name) + b"]"
+            if method == "POST" and path == "/api/projects/search":
+                return 200, b'{"items":[' + project_response(self.name) + b"]}"
             if method == "POST" and path == "/api/tickets":
                 return 500, b""
             return 204, b""
@@ -44,11 +44,11 @@ class SmokeTests(unittest.TestCase):
             if method == "POST" and path == "/api/projects":
                 self.name = body["name"]
                 return 201, project_response(self.name)
-            if method == "GET" and path == "/api/projects":
-                return 200, b"[" + project_response(self.name) + b"]"
+            if method == "POST" and path == "/api/projects/search":
+                return 200, b'{"items":[' + project_response(self.name) + b"]}"
             if method == "POST" and path == "/api/tickets":
                 return 201, json.dumps({"id": TICKET_ID}).encode()
-            if method == "GET":
+            if path == "/api/tickets/search":
                 raise OSError("Connection lost")
             return 204, b""
 
@@ -65,8 +65,8 @@ class SmokeTests(unittest.TestCase):
             if method == "POST" and path == "/api/projects":
                 self.name = body["name"]
                 return 201, project_response(self.name)
-            if method == "GET" and path == "/api/projects":
-                return 200, b"[" + project_response(self.name) + b"]"
+            if method == "POST" and path == "/api/projects/search":
+                return 200, b'{"items":[' + project_response(self.name) + b"]}"
             if method == "POST" and path == "/api/tickets":
                 return 201, json.dumps({"id": TICKET_ID}).encode()
             if method == "DELETE" and path == f"/api/tickets/{TICKET_ID}":
@@ -95,7 +95,7 @@ class SmokeTests(unittest.TestCase):
                 return 204, b""
             if path == "/api/auth/me":
                 return 200, b'{"id":"user"}'
-            return 200, b"[]"
+            return 200, b'{"items":[]}'
 
         replay = unittest.mock.Mock()
         replay.open.side_effect = urllib.error.HTTPError(BASE, 401, "Unauthorized", {}, None)
@@ -108,12 +108,28 @@ class SmokeTests(unittest.TestCase):
             smoke.main()
             exercise.assert_not_called()
             requests.assert_any_call(BASE, "/picker.js", authenticated=False)
-            requests.assert_any_call(BASE, "/api/projects")
+            requests.assert_any_call(BASE, "/api/projects/search", "POST", {})
             requests.assert_any_call(BASE, "/api/auth/logout", "POST")
             for entry in requests.call_args_list:
                 if entry.kwargs.get("authenticated", True) and not entry.args[1].startswith("/api/auth/"):
-                    self.assertEqual(entry.args[2] if len(entry.args) > 2 else "GET", "GET")
+                    self.assertTrue(entry.args[1].endswith("/search"))
+                    self.assertEqual(entry.args[2:], ("POST", {}))
             replay.open.assert_called_once()
+
+    def test_installed_verifier_can_check_a_rolled_back_release(self):
+        responses = [(405, b""), (200, b"[]"), (401, b""), (200, b"[]"), (401, b"")]
+        with patch.object(smoke, "request", side_effect=responses) as requests:
+            smoke.verify_reads(BASE, allow_legacy=True)
+            self.assertEqual(requests.call_args_list, [
+                call(BASE, "/api/projects/search", "POST", {}),
+                call(BASE, "/api/projects"),
+                call(BASE, "/api/projects", authenticated=False),
+                call(BASE, "/api/tickets"),
+                call(BASE, "/api/tickets", authenticated=False),
+            ])
+        with patch.object(smoke, "request", return_value=(405, b"")):
+            with self.assertRaisesRegex(RuntimeError, "search response is invalid"):
+                smoke.verify_reads(BASE)
 
     def test_request_sends_origin_and_csrf_header_and_separates_anonymous_client(self):
         response = unittest.mock.MagicMock()

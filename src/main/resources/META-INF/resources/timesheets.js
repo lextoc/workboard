@@ -1,4 +1,4 @@
-function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicket, getProjects, projectsAvailable, onChange, onBusy, onProjectFilter, confirmDeletion }) {
+function createTimesheets({ api, searchApi, findTicket, updateTicket, getTicketUrlPrefix, getBoardTicket, getProjects, projectsAvailable, onChange, onBusy, onProjectFilter, confirmDeletion }) {
     const view = document.querySelector('#timesheets-view');
     const from = document.querySelector('#time-from');
     const through = document.querySelector('#time-through');
@@ -167,7 +167,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
     };
 
     const exporter = createTimesheetExport({
-        api, getProjects, getProjectFilter: () => projectFilter.value,
+        searchApi, getProjects, getProjectFilter: () => projectFilter.value,
         getRange: () => range
     });
 
@@ -360,7 +360,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         const concurrentRequests = 6;
         for (let offset = 0; offset < tickets.length && request === listRequest; offset += concurrentRequests) {
             await Promise.all(tickets.slice(offset, offset + concurrentRequests).map(async ([id, projectId]) => {
-                const ticket = await api('/' + encodeURIComponent(id)).catch(() => null);
+                const ticket = await findTicket(id).catch(() => null);
                 if (request !== listRequest || !ticket) return;
                 entryTickets.set(id, ticket);
                 for (const placeholder of view.querySelectorAll(`[data-ticket-reference="${CSS.escape(id)}"]`)) {
@@ -601,7 +601,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
     async function openEntryHistory(item, trigger) {
         const expected = revision;
         try {
-            const ticket = await api('/' + encodeURIComponent(item.ticketId));
+            const ticket = await findTicket(item.ticketId);
             if (expected === revision && trigger.isConnected && trigger.getClientRects().length && !editor.open) {
                 await showHistory(ticket, trigger);
             }
@@ -833,7 +833,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         entryContextMenu.close();
         const request = ++listRequest;
         entryTickets.clear();
-        const params = new URLSearchParams({ start: range.start.toISOString(), end: range.end.toISOString() });
+        const params = { start: range.start.toISOString(), end: range.end.toISOString() };
         entriesReady = false;
         filterFeedback.hidden = true;
         daysOverview.hidden = true;
@@ -852,7 +852,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         document.querySelector('#time-range-summary').textContent = '';
         message(feedback, 'Loading time entries…');
         try {
-            const received = await api('?' + params, {}, 'time-entries');
+            const received = (await searchApi('time-entries', params)).items;
             if (request !== listRequest) return;
             if (!Array.isArray(received)) throw new Error('Expected a list of time entries.');
             entries = received;
@@ -960,7 +960,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         if (!searching) return;
         searchTimer = setTimeout(async () => {
             const results = await Promise.allSettled(projects.map(project =>
-                api('/lookup?' + new URLSearchParams({ projectId: project.id, q }))));
+                searchApi('tickets', { projectId: project.id, q, includeOlderDone: true, pageSize: 50, newestFirst: true }).then(result => result.items)));
             if (request !== searchRequest) return;
             matchedTickets = new Set(results.flatMap(result => result.status === 'fulfilled'
                 ? result.value.map(ticket => ticket.id) : []));
@@ -1073,11 +1073,11 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
             return;
         }
         const query = ticketSearch.value.trim();
-        const params = new URLSearchParams({ projectId: entryProject.value, q: query });
+        const filters = { projectId: entryProject.value, q: query, includeOlderDone: true, pageSize: 50, newestFirst: true };
         ticketResults.setAttribute('aria-busy', 'true');
         message(lookupFeedback, 'Finding tickets…');
         try {
-            const tickets = await api('/lookup?' + params);
+            const { items: tickets } = await searchApi('tickets', filters);
             if (request !== lookupRequest || !editor.open) return;
             ticketResults.replaceChildren(...tickets.map(ticket => {
                 const row = make('li', '');
@@ -1215,9 +1215,9 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         if (!newDay && !reload) return;
         const request = ++plannerRequest;
         const day = readDate(dayKey);
-        const params = new URLSearchParams({ start: day.toISOString(), end: shiftDay(day, 1).toISOString() });
+        const params = { start: day.toISOString(), end: shiftDay(day, 1).toISOString() };
         try {
-            const items = await api('?' + params, {}, 'time-entries');
+            const items = (await searchApi('time-entries', params)).items;
             if (request !== plannerRequest || !editor.open) return;
             plannerItems = items;
             message(plannerFeedback, '');
@@ -1406,7 +1406,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
 
     function loadSelectedTicket(item, ticketId) {
         const selected = selectedTicket;
-        void api('/' + encodeURIComponent(ticketId)).then(found => {
+        void findTicket(ticketId).then(found => {
             if (!editor.open || (entry ?? copySource) !== item || selectedTicket !== selected) return;
             selected.number = found.externalTicketNumber;
             selected.label = ticketLabel(found);
@@ -1576,16 +1576,14 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         if (!entry || busy) return;
         const original = entry;
         const expected = revision;
-        const params = new URLSearchParams({ start: original.startTime, end: original.endTime });
         setBusy(true);
         try {
-            const matches = await api('?' + params, {}, 'time-entries');
+            const { items: [current] } = await searchApi('time-entries', { ids: [original.id] });
             if (expected !== revision) return;
-            const current = matches.find(item => item.id === original.id);
             if (!current) {
                 editor.close();
                 await reload();
-                if (!feedback.classList.contains('error')) message(feedback, 'The entry was moved or deleted. Showing the latest list.');
+                if (!feedback.classList.contains('error')) message(feedback, 'The entry was deleted. Showing the latest list.');
                 return;
             }
             const ticketId = fillEditor(current);
@@ -1756,7 +1754,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         if (!id || busy) return;
         editLinkedTicket.disabled = true;
         try {
-            const ticket = await api('/' + encodeURIComponent(id));
+            const ticket = await findTicket(id);
             if (!editor.open || selectedTicket?.id !== id) return;
             void showHistory(ticket, editLinkedTicket);
             startHistoryEdit();
@@ -1811,7 +1809,7 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         controls.forEach(control => { control.disabled = true; });
         historyEditMessage('Saving ticket…');
         try {
-            const latest = await api('/' + encodeURIComponent(original.id));
+            const latest = await findTicket(original.id);
             if (!historyDialog.open || historyTicket?.id !== original.id) return;
             if (Object.keys(changes).some(field => latest[field] !== original[field] && latest[field] !== changes[field])) {
                 historyTicket = latest;
@@ -1864,15 +1862,17 @@ function createTimesheets({ api, updateTicket, getTicketUrlPrefix, getBoardTicke
         else if (!historyDialog.contains(document.activeElement)) document.querySelector('#close-ticket-time').focus();
 
         try {
-            const history = await api('/' + encodeURIComponent(ticket.id) + '/time-entries');
+            const history = await searchApi('time-entries', {
+                ticketIds: [ticket.id], newestFirst: true, includeDuration: true
+            });
             if (request !== historyRequest || !historyDialog.open) return;
-            if (!history.entries.length) {
+            if (!history.items.length) {
                 message(historyFeedback, 'No time logged for this ticket.');
                 return;
             }
-            message(historyFeedback, duration(history.durationMilliseconds) + ' logged across ' + history.entries.length
-                + (history.entries.length === 1 ? ' entry' : ' entries'));
-            historyEntries.append(...history.entries.map(item => entryRow(item, true)));
+            message(historyFeedback, duration(history.durationMilliseconds) + ' logged across ' + history.items.length
+                + (history.items.length === 1 ? ' entry' : ' entries'));
+            historyEntries.append(...history.items.map(item => entryRow(item, true)));
             if (focusEntryId && document.activeElement === document.querySelector('#close-ticket-time')) {
                 historyEntries.querySelector(`[data-entry-id="${CSS.escape(focusEntryId)}"] .time-edit-action`)?.focus();
             }

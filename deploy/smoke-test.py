@@ -63,25 +63,25 @@ def exercise_api(base):
     project_path = f"/api/projects/{project_id}"
     ticket_path = None
     try:
-        status, body = request(base, "/api/projects")
+        status, body = request(base, "/api/projects/search", "POST", {})
         require(status == 200 and any(project["id"] == project_id and project["name"] == name
-                                      for project in json.loads(body)), "Empty project is missing from catalog")
+                                      for project in json.loads(body)["items"]), "Empty project is missing from catalog")
         status, body = request(base, "/api/tickets", "POST",
                                {"title": title, "status": "TODO", "projectId": project_id})
         require(status == 201, f"Ticket create returned {status}")
         ticket_id = str(uuid.UUID(json.loads(body)["id"]))
         ticket_path = f"/api/tickets/{ticket_id}"
-        status, body = request(base, ticket_path)
-        ticket = json.loads(body)
-        require(status == 200 and ticket["projectId"] == project_id and ticket["projectName"] == name,
+        status, body = request(base, "/api/tickets/search", "POST", {"ids": [ticket_id]})
+        ticket = next(iter(json.loads(body)["items"]), {}) if status == 200 else {}
+        require(status == 200 and ticket.get("projectId") == project_id and ticket["projectName"] == name,
                 "Ticket creation did not persist its project assignment")
         status, body = request(base, project_path, "DELETE")
         require(status == 409 and json.loads(body).get("message"), "Assigned project deletion must return a clear 409")
         renamed = name + " renamed"
         status, body = request(base, project_path, "PUT", {"name": renamed})
         require(status == 200 and json.loads(body)["name"] == renamed, "Project rename failed")
-        status, body = request(base, ticket_path)
-        require(status == 200 and json.loads(body)["projectName"] == renamed, "Ticket does not show renamed project")
+        status, body = request(base, "/api/tickets/search", "POST", {"ids": [ticket_id]})
+        require(status == 200 and next(iter(json.loads(body)["items"]), {}).get("projectName") == renamed, "Ticket does not show renamed project")
         update = {"title": title, "status": "DOING", "blocked": True,
                   "blockedNote": "CI check", "projectId": project_id}
         status, body = request(base, ticket_path, "PUT", update)
@@ -89,15 +89,15 @@ def exercise_api(base):
                 and json.loads(body)["projectId"] == project_id, "Blocking or assignment preservation failed")
         update.update(status="DONE", blocked=False, blockedNote=None, projectId=None)
         status, body = request(base, ticket_path, "PUT", update)
-        ticket = json.loads(body)
+        ticket = json.loads(body) if status == 200 else {}
         require(status == 200 and ticket["completedAt"] is not None
                 and ticket["projectId"] is None and ticket["projectName"] is None, "Completion or unassignment failed")
         update.update(projectId=project_id)
         status, body = request(base, ticket_path, "PUT", update)
         require(status == 200 and json.loads(body)["projectId"] == project_id, "Ticket reassignment failed")
-        status, body = request(base, ticket_path)
-        require(status == 200 and json.loads(body)["title"] == title
-                and json.loads(body)["projectName"] == renamed, "Stored assigned ticket read failed")
+        status, body = request(base, "/api/tickets/search", "POST", {"ids": [ticket_id]})
+        ticket = next(iter(json.loads(body)["items"]), {}) if status == 200 else {}
+        require(ticket.get("title") == title and ticket.get("projectName") == renamed, "Stored assigned ticket read failed")
     finally:
         cleanup_errors = []
         if ticket_path:
@@ -114,14 +114,36 @@ def exercise_api(base):
         except OSError as error:
             cleanup_errors.append(f"Smoke project cleanup failed: {error}")
         require(not cleanup_errors, "; ".join(cleanup_errors))
-    status, _ = request(base, ticket_path)
-    require(status == 404, "Deleted ticket remains accessible")
+    status, body = request(base, "/api/tickets/search", "POST", {"ids": [ticket_id]})
+    require(status == 200 and not json.loads(body)["items"], "Deleted ticket remains accessible")
     status, body = request(base, project_path, "DELETE")
     require(status == 404 and json.loads(body).get("message") == "Project not found.",
             "Deleted project must return a clear 404")
-    status, body = request(base, "/api/projects")
-    require(status == 200 and all(project["id"] != project_id for project in json.loads(body)),
+    status, body = request(base, "/api/projects/search", "POST", {})
+    require(status == 200 and all(project["id"] != project_id for project in json.loads(body)["items"]),
             "Deleted smoke project remains in catalog")
+
+
+def verify_reads(base, *, allow_legacy=False):
+    status, body = request(base, "/api/projects/search", "POST", {})
+    if allow_legacy and status in (404, 405):
+        # The installed verifier also checks the previous release after a rollback.
+        for path in ("/api/projects", "/api/tickets"):
+            status, body = request(base, path)
+            require(status == 200 and isinstance(json.loads(body), list), f"{path} list response is invalid")
+            status, _ = request(base, path, authenticated=False)
+            require(status == 401, f"Anonymous list {path} returned {status}, expected 401")
+        return
+
+    require(status == 200 and isinstance(json.loads(body).get("items"), list),
+            "/api/projects/search response is invalid")
+    status, body = request(base, "/api/tickets/search", "POST", {})
+    require(status == 200 and isinstance(json.loads(body).get("items"), list),
+            "/api/tickets/search response is invalid")
+    for resource in ("tickets", "projects", "time-entries"):
+        path = f"/api/{resource}/search"
+        status, _ = request(base, path, "POST", {}, authenticated=False)
+        require(status == 401, f"Anonymous search {path} returned {status}, expected 401")
 
 
 def main():
@@ -151,9 +173,8 @@ def main():
     if args.check_auth:
         status, _ = request(base, "/q/health/ready", authenticated=False)
         require(status == 403, f"Public health endpoint returned {status}, expected 403")
-    for path in ["/api/auth/me", "/api/tickets", "/api/projects", f"/api/tickets/{uuid.uuid4()}"]:
-        status, _ = request(base, path, authenticated=False)
-        require(status == 401, f"Anonymous GET {path} returned {status}, expected 401")
+    status, _ = request(base, "/api/auth/me", authenticated=False)
+    require(status == 401, f"Anonymous session check returned {status}, expected 401")
     for resource in ("tickets", "projects"):
         for method, path in [("POST", f"/api/{resource}"),
                              ("PUT", f"/api/{resource}/{uuid.uuid4()}"),
@@ -178,9 +199,7 @@ def main():
     try:
         status, body = request(base, "/api/auth/me")
         require(status == 200 and json.loads(body).get("id"), "Session authentication failed")
-        for path in ["/api/tickets", "/api/projects"]:
-            status, body = request(base, path)
-            require(status == 200 and isinstance(json.loads(body), list), f"{path} list response is invalid")
+        verify_reads(base, allow_legacy=args.check_auth and args.ensure_account)
         if args.exercise_api:
             exercise_api(base)
         if args.keep_session:

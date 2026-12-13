@@ -142,10 +142,10 @@ class TicketResourceTest extends AuthenticatedApiTest {
     @Test
     void rejectsNullTicketRequestBodiesWithoutChangingStoredTicket() {
         UUID id = createTicket("Original title");
-        Map<String, Object> before = given().get("/api/tickets/{id}", id)
-                .then().statusCode(200).extract().jsonPath().getMap("$");
-        List<String> idsBefore = given().get("/api/tickets")
-                .then().statusCode(200).extract().jsonPath().getList("id", String.class);
+        Map<String, Object> before = given().body(Map.of("ids", List.of(id), "includeOlderDone", true)).post("/api/tickets/search")
+                .then().statusCode(200).extract().jsonPath().getMap("items[0]");
+        List<String> idsBefore = given().body(Map.of()).post("/api/tickets/search")
+                .then().statusCode(200).extract().jsonPath().getList("items.id", String.class);
 
         given().contentType(ContentType.JSON).body("null")
                 .when().post("/api/tickets").then().statusCode(400).contentType(ContentType.JSON)
@@ -154,10 +154,10 @@ class TicketResourceTest extends AuthenticatedApiTest {
                 .when().put("/api/tickets/{id}", id).then().statusCode(400).contentType(ContentType.JSON)
                 .body("message", equalTo("Request body is required."));
 
-        assertEquals(before, given().get("/api/tickets/{id}", id)
-                .then().statusCode(200).extract().jsonPath().getMap("$"));
-        assertEquals(idsBefore, given().get("/api/tickets")
-                .then().statusCode(200).extract().jsonPath().getList("id", String.class));
+        assertEquals(before, given().body(Map.of("ids", List.of(id), "includeOlderDone", true)).post("/api/tickets/search")
+                .then().statusCode(200).extract().jsonPath().getMap("items[0]"));
+        assertEquals(idsBefore, given().body(Map.of()).post("/api/tickets/search")
+                .then().statusCode(200).extract().jsonPath().getList("items.id", String.class));
     }
 
     @Test
@@ -166,9 +166,9 @@ class TicketResourceTest extends AuthenticatedApiTest {
         UUID second = createTicket("Second listed ticket");
 
         List<String> ids = given()
-                .when().get("/api/tickets")
+                .when().body(Map.of()).post("/api/tickets/search")
                 .then().statusCode(200)
-                .extract().jsonPath().getList("id", String.class);
+                .extract().jsonPath().getList("items.id", String.class);
 
         assertTrue(ids.containsAll(List.of(first.toString(), second.toString())));
         assertEquals(ids.stream().sorted().toList(), ids);
@@ -327,26 +327,26 @@ class TicketResourceTest extends AuthenticatedApiTest {
 
     private void assertProjectOnGetEndpoints(UUID ticketId, UUID projectId, String projectName) {
         given()
-                .when().get("/api/tickets/{id}", ticketId)
+                .when().body(Map.of("ids", List.of(ticketId), "includeOlderDone", true)).post("/api/tickets/search")
                 .then()
                 .statusCode(200)
-                .body("id", equalTo(ticketId.toString()))
-                .body("$", hasKey("projectId"))
-                .body("$", hasKey("projectName"))
-                .body("projectId", projectId == null ? nullValue() : equalTo(projectId.toString()))
-                .body("projectName", projectName == null ? nullValue() : equalTo(projectName));
+                .body("items[0].id", equalTo(ticketId.toString()))
+                .body("items[0]", hasKey("projectId"))
+                .body("items[0]", hasKey("projectName"))
+                .body("items[0].projectId", projectId == null ? nullValue() : equalTo(projectId.toString()))
+                .body("items[0].projectName", projectName == null ? nullValue() : equalTo(projectName));
 
         String ticketPath = "find { it.id == '" + ticketId + "' }";
 
         given()
-                .when().get("/api/tickets")
+                .when().body(Map.of()).post("/api/tickets/search")
                 .then()
                 .statusCode(200)
-                .body(ticketPath + ".id", equalTo(ticketId.toString()))
-                .body(ticketPath, hasKey("projectId"))
-                .body(ticketPath, hasKey("projectName"))
-                .body(ticketPath + ".projectId", projectId == null ? nullValue() : equalTo(projectId.toString()))
-                .body(ticketPath + ".projectName", projectName == null ? nullValue() : equalTo(projectName));
+                .body("items." + ticketPath + ".id", equalTo(ticketId.toString()))
+                .body("items." + ticketPath, hasKey("projectId"))
+                .body("items." + ticketPath, hasKey("projectName"))
+                .body("items." + ticketPath + ".projectId", projectId == null ? nullValue() : equalTo(projectId.toString()))
+                .body("items." + ticketPath + ".projectName", projectName == null ? nullValue() : equalTo(projectName));
     }
 
     private UUID createTicket(String title) {
@@ -377,14 +377,14 @@ class TicketResourceTest extends AuthenticatedApiTest {
 
     private void assertStoredState(UUID id, String title, String status, boolean blocked, String note) {
         given()
-                .when().get("/api/tickets/{id}", id)
+                .when().body(Map.of("ids", List.of(id), "includeOlderDone", true)).post("/api/tickets/search")
                 .then()
                 .statusCode(200)
-                .body("id", equalTo(id.toString()))
-                .body("title", equalTo(title))
-                .body("status", equalTo(status))
-                .body("blocked", equalTo(blocked))
-                .body("blockedNote", note == null ? nullValue() : equalTo(note));
+                .body("items[0].id", equalTo(id.toString()))
+                .body("items[0].title", equalTo(title))
+                .body("items[0].status", equalTo(status))
+                .body("items[0].blocked", equalTo(blocked))
+                .body("items[0].blockedNote", note == null ? nullValue() : equalTo(note));
     }
 
     @Test
@@ -401,9 +401,9 @@ class TicketResourceTest extends AuthenticatedApiTest {
                     .extract().path("id");
 
             clock.set(editedAt);
-            given().get("/api/tickets")
+            given().body(Map.of()).post("/api/tickets/search")
                     .then().statusCode(200)
-                    .body("id", not(hasItem(ticketId)));
+                    .body("items.id", not(hasItem(ticketId)));
 
             given()
                     .body(Map.of("title", "Revised title", "status", "DONE", "blocked", false))
@@ -412,9 +412,9 @@ class TicketResourceTest extends AuthenticatedApiTest {
                     .body("completedAt", equalTo(completedAt.toString()))
                     .body("updatedAt", equalTo(editedAt.toString()));
 
-            given().get("/api/tickets")
+            given().body(Map.of()).post("/api/tickets/search")
                     .then().statusCode(200)
-                    .body("id", hasItem(ticketId));
+                    .body("items.id", hasItem(ticketId));
         } finally {
             clock.set(null);
         }
