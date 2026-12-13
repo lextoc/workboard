@@ -79,10 +79,11 @@ async function workspace(t, options = {}) {
         ...ticket,
         projectName: state.projects.find(project => project.id === ticket.projectId)?.name ?? null
     });
+    const boardOrders = new Map();
     await page.route('**/api/**', async route => {
         const request = route.request();
         const url = new URL(request.url());
-        const [, , resource, id] = url.pathname.split('/');
+        const [, , resource, id, action] = url.pathname.split('/');
         const method = request.method();
         const data = request.postDataJSON();
         state.requests.push({ resource, id, method, data, headers: request.headers() });
@@ -168,6 +169,7 @@ async function workspace(t, options = {}) {
             return route.fulfill({ status: 204 });
         }
         if (resource === 'tickets') {
+            const boardOrder = boardOrders.get(state.user.id) ?? {};
             const lookupTickets = [...state.tickets, ...(state.historicalTickets ?? [])];
             if (id === 'search' && method === 'POST') {
                 const query = (data.q ?? '').toLowerCase();
@@ -180,7 +182,7 @@ async function workspace(t, options = {}) {
                 const size = data.pageSize ?? Math.max(1, matching.length);
                 const page = Math.min(data.page ?? 1, Math.max(1, Math.ceil(matching.length / size)));
                 const items = matching.slice((page - 1) * size, page * size).map(ticketResponse);
-                return reply({ items, page, total: matching.length, timeTotals: [] });
+                return reply({ items, page, total: matching.length, timeTotals: [], boardOrder: data.includeBoardOrder ? boardOrder : {} });
             }
             if (method === 'POST') {
                 const ticket = {
@@ -191,7 +193,25 @@ async function workspace(t, options = {}) {
                 state.tickets.push(ticket);
                 return reply({ ...ticket, project: state.projects.find(project => project.id === ticket.projectId) ?? null }, 201);
             }
+            if (method === 'PUT' && id === 'board-order') {
+                if (!boardOrders.has(state.user.id)) boardOrders.set(state.user.id, data.lanes);
+                return reply(boardOrders.get(state.user.id));
+            }
             const ticket = lookupTickets.find(item => item.id === id);
+            if (method === 'PUT' && action === 'board-position') {
+                if (!ticket) return reply({ message: 'Ticket not found.' }, 404);
+                const candidates = lookupTickets.filter(item => item.id !== id && item.status === data.status)
+                    .map(item => item.id).sort();
+                const order = [...new Set([...(boardOrder[data.status] ?? []), ...candidates])]
+                    .filter(item => candidates.includes(item));
+                const index = data.beforeId === null ? order.length : order.indexOf(data.beforeId);
+                if (index < 0) return reply({ message: 'Drop target is no longer available.' }, 409);
+                order.splice(index, 0, id);
+                boardOrder[data.status] = order;
+                boardOrders.set(state.user.id, boardOrder);
+                ticket.status = data.status;
+                return reply({ ticket: ticketResponse(ticket), boardOrder });
+            }
             if (method === 'PUT') {
                 if (options.rejectUpdate) return reply({ message: 'Assignment rejected.' }, 400);
                 if (!ticket) return reply({ message: 'Ticket not found.' }, 404);
@@ -775,10 +795,9 @@ test('drags tickets across columns, clears cancelled drops, and leaves rejected 
     await expect(done.locator(`[data-ticket-id="${assignedId}"]`)).toBeVisible();
     await expect(page.locator('.is-dragging, .is-drop-target')).toHaveCount(0);
     assert.equal(state.writes.length, 1);
-    assert.equal(state.writes[0].data.status, 'DONE');
-    assert.equal(state.writes[0].data.projectId, projectId);
+    assert.deepEqual(state.writes[0].data, { status: 'DONE', beforeId: null });
 
-    await page.route('**/api/tickets/' + assignedId, route => route.request().method() === 'PUT'
+    await page.route('**/api/tickets/' + assignedId + '/board-position', route => route.request().method() === 'PUT'
         ? route.fulfill({ status: 409, json: { message: 'Ticket could not be moved.' } })
         : route.fallback());
     await handle.dragTo(doing.locator('h2'));
@@ -794,7 +813,7 @@ test('drags tickets across columns, clears cancelled drops, and leaves rejected 
     await expect(card.locator('.move-action')).toBeVisible();
 });
 
-test('orders tickets within columns, inserts cross-column drops, and remembers the order', async t => {
+test('saves ticket order through the API and imports an existing browser order once', async t => {
     const second = '00000000-0000-0000-0000-000000000021';
     const third = '00000000-0000-0000-0000-000000000022';
     const { page, state } = await workspace(t, {
@@ -813,13 +832,13 @@ test('orders tickets within columns, inserts cross-column drops, and remembers t
 
     await dropBefore(third, assignedId);
     await expect.poll(order).toEqual([third, assignedId, second]);
-    assert.deepEqual(state.writes, []);
+    assert.deepEqual(state.writes[0].data, { status: 'TODO', beforeId: assignedId });
     await expect(page.locator('.is-dragging, .is-drop-before, .is-drop-after')).toHaveCount(0);
 
     await dropBefore(unassignedId, assignedId);
     await expect.poll(order).toEqual([third, unassignedId, assignedId, second]);
-    assert.equal(state.writes.length, 1);
-    assert.equal(state.writes[0].data.status, 'TODO');
+    assert.equal(state.writes.length, 2);
+    assert.deepEqual(state.writes[1].data, { status: 'TODO', beforeId: assignedId });
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator('[data-lane="TODO"]').click();
@@ -827,13 +846,25 @@ test('orders tickets within columns, inserts cross-column drops, and remembers t
     await card(second).getByRole('button', { name: 'Move up', exact: true }).click();
     await expect.poll(order).toEqual([third, unassignedId, second, assignedId]);
     await expect(card(second).locator('.ticket-menu-trigger')).toBeFocused();
-    assert.equal(state.writes.length, 1);
+    assert.equal(state.writes.length, 3);
 
+    await page.evaluate(() => localStorage.clear());
     await page.reload();
     await expect.poll(order).toEqual([third, unassignedId, second, assignedId]);
     state.user = { id: 'user-2', email: 'another@example.com' };
     await page.reload();
     await expect.poll(order).toEqual([assignedId, unassignedId, second, third]);
+
+    await page.evaluate(ids => localStorage.setItem('workboard.dropdowns.v1.user-2',
+        JSON.stringify({ boardOrder: { TODO: ids } })), [second, third, assignedId, unassignedId]);
+    await page.reload();
+    await expect.poll(order).toEqual([second, third, assignedId, unassignedId]);
+    await expect.poll(() => page.evaluate(() =>
+        JSON.parse(localStorage.getItem('workboard.dropdowns.v1.user-2')).boardOrder)).toBeUndefined();
+    await page.evaluate(ids => localStorage.setItem('workboard.dropdowns.v1.user-2',
+        JSON.stringify({ boardOrder: { TODO: ids } })), [third, second, assignedId, unassignedId]);
+    await page.reload();
+    await expect.poll(order).toEqual([second, third, assignedId, unassignedId]);
 });
 
 test('search supports multiple words, literal punctuation, highlights and keyboard navigation', async t => {

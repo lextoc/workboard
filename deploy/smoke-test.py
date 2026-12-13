@@ -75,6 +75,12 @@ def exercise_api(base):
         ticket = next(iter(json.loads(body)["items"]), {}) if status == 200 else {}
         require(status == 200 and ticket.get("projectId") == project_id and ticket["projectName"] == name,
                 "Ticket creation did not persist its project assignment")
+        status, body = request(base, ticket_path + "/board-position", "PUT", {"status": "TODO"})
+        require(status == 200 and ticket_id in json.loads(body)["boardOrder"].get("TODO", []),
+                "Board order update failed")
+        status, body = request(base, "/api/tickets/search", "POST", {"includeBoardOrder": True})
+        require(status == 200 and ticket_id in json.loads(body)["boardOrder"].get("TODO", []),
+                "Board order was not persisted")
         status, body = request(base, project_path, "DELETE")
         require(status == 409 and json.loads(body).get("message"), "Assigned project deletion must return a clear 409")
         renamed = name + " renamed"
