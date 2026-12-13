@@ -1,4 +1,4 @@
-function createTimeCalendar(viewport, { localDate, shiftDay, duration, entryTicketLink, onEdit, onContext, onCreate, onDrill, onMove, onInvalid }) {
+function createTimeCalendar(viewport, { localDate, shiftDay, duration, entryTicketLink, onEdit, onContext, onCreate, onDrill, onMove, onInvalid, draftMode = false }) {
     const minuteMs = 60000;
     const dayMinutes = 1440;
     const snap = 15;
@@ -101,14 +101,17 @@ function createTimeCalendar(viewport, { localDate, shiftDay, duration, entryTick
         const eventTime = crossesYear
             ? dateLabel(start, true) + ', ' + timeLabel.format(start) + ' – ' + dateLabel(end, true) + ', ' + timeLabel.format(end)
             : dateLabel(start) + ', ' + time;
-        const edit = button('calendar-event-button', '', 'Edit calendar entry: ' + item.activityTitle + ', ' + eventTime);
-        bindItemContext(wrapper, edit, point => !busy && !drag?.active && onContext(item, edit, point));
+        const edit = draftMode
+            ? element('div', 'calendar-event-button')
+            : button('calendar-event-button', '', 'Edit calendar entry: ' + item.activityTitle + ', ' + eventTime);
+        if (draftMode) wrapper.toggleAttribute('data-calendar-draft', Boolean(item.draft));
+        else bindItemContext(wrapper, edit, point => !busy && !drag?.active && onContext(item, edit, point));
         edit.title = item.activityTitle + ' · ' + eventTime;
         edit.append(element('span', 'calendar-event-title', item.activityTitle),
             element('span', 'calendar-event-time', timed ? time : timeLabel.format(start)));
         const content = element('div', 'calendar-event-content');
         content.append(edit);
-        const link = entryTicketLink(item, { withIcon: true });
+        const link = draftMode ? null : entryTicketLink(item, { withIcon: true });
         if (link) content.append(link);
         wrapper.append(content);
         if (timed) {
@@ -118,14 +121,14 @@ function createTimeCalendar(viewport, { localDate, shiftDay, duration, entryTick
             wrapper.style.setProperty('--time-height', (bottom - top) / dayMinutes * 100 + '%');
             wrapper.style.setProperty('--time-left', segment.lane / segment.columns * 100 + '%');
             wrapper.style.setProperty('--time-width', 100 / segment.columns + '%');
-            if (segment.startsHere) {
+            if (segment.startsHere && (!draftMode || item.draft)) {
                 const handle = element('span', 'calendar-resize calendar-resize-start');
                 handle.dataset.calendarResize = 'start';
                 handle.title = 'Drag to change start';
                 handle.setAttribute('aria-hidden', 'true');
                 wrapper.append(handle);
             }
-            if (segment.endsHere) {
+            if (segment.endsHere && (!draftMode || item.draft)) {
                 const handle = element('span', 'calendar-resize calendar-resize-end');
                 handle.dataset.calendarResize = 'end';
                 handle.title = 'Drag to change end';
@@ -153,7 +156,7 @@ function createTimeCalendar(viewport, { localDate, shiftDay, duration, entryTick
         for (const day of days) {
             const next = shiftDay(day, 1);
             const label = dateLabel(day, crossesYear);
-            const total = entries.reduce((sum, item) => sum + Math.max(0,
+            const total = entries.reduce((sum, item) => item.draft ? sum : sum + Math.max(0,
                 Math.min(Date.parse(item.endTime), next.getTime()) - Math.max(Date.parse(item.startTime), day.getTime())), 0);
             const header = element('div', 'calendar-day-heading');
             const caption = element('div', 'calendar-day-label');
@@ -167,7 +170,8 @@ function createTimeCalendar(viewport, { localDate, shiftDay, duration, entryTick
             });
             setLogTimeIcon(add, 'Log time on ' + label);
             add.disabled = !projectReady;
-            header.append(caption, add);
+            header.append(caption);
+            if (!draftMode) header.append(add);
             grid.append(header);
         }
 
@@ -257,7 +261,7 @@ function createTimeCalendar(viewport, { localDate, shiftDay, duration, entryTick
     }
 
     setInterval(() => {
-        if (!document.hidden && !viewport.closest('[hidden]')) updateNowMarker();
+        if (!document.hidden && viewport.getClientRects().length) updateNowMarker();
     }, 60000);
 
     function createAt(day, minute, length = 60) {
@@ -282,7 +286,7 @@ function createTimeCalendar(viewport, { localDate, shiftDay, duration, entryTick
 
     function startGesture(target, x, y, touch) {
         if (busy || target.closest('a')) return;
-        const wrapper = target.closest('[data-calendar-entry]');
+        const wrapper = target.closest(draftMode ? '[data-calendar-draft]' : '[data-calendar-entry]');
         const item = wrapper && entriesById.get(wrapper.dataset.calendarEntry);
         if (!item && (!canCreate || mode === 'month' || target.closest('button'))) return;
         const origin = hit(x, y);
@@ -468,10 +472,10 @@ function createTimeCalendar(viewport, { localDate, shiftDay, duration, entryTick
 
     viewport.addEventListener('click', event => {
         if (busy || event.target.closest('a') || (event.detail > 0 && performance.now() < ignoreClickUntil)) return;
-        const entry = event.target.closest('[data-calendar-entry]');
+        const entry = event.target.closest(draftMode ? '[data-calendar-draft]' : '[data-calendar-entry]');
         if (entry) {
             const item = entriesById.get(entry.dataset.calendarEntry);
-            if (item && !event.target.closest('[data-calendar-resize]')) onEdit(item);
+            if (!draftMode && item && !event.target.closest('[data-calendar-resize]')) onEdit(item);
         } else if (canCreate && !event.target.closest('button')) {
             const cell = hit(event.clientX, event.clientY);
             if (cell) createAt(cell.day, mode === 'month' ? 9 * 60 : cell.minute, mode === 'month' ? 60 : 30);
@@ -482,6 +486,11 @@ function createTimeCalendar(viewport, { localDate, shiftDay, duration, entryTick
         render,
         reveal(position) {
             if (viewport.clientHeight) viewport.scrollTop = position ?? (viewport.scrollTop || 8 * hourHeight);
+        },
+        revealTime(date) {
+            const column = viewport.querySelector('.calendar-timed-day');
+            if (!column || !viewport.clientHeight) return;
+            viewport.scrollTop = column.offsetHeight * wallMinute(date) / dayMinutes - viewport.clientHeight / 4;
         },
         clear() {
             clearGesture();
