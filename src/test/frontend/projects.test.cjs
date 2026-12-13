@@ -2176,6 +2176,17 @@ test('keeps every Timesheets day and entry readable in a year-long range', async
     assert.equal(third.top, second.top);
     assert.ok(third.x > second.x);
     for (const day of [first, second, third]) assert.ok(day.bottom >= day.lastEntryBottom);
+    await entries.locator('.time-day').first().hover();
+    const scrollLeft = () => entries.evaluate(node => node.scrollLeft);
+    await page.mouse.wheel(0, 360);
+    await expect.poll(scrollLeft).toBeGreaterThan(0);
+    const afterWheelDown = await scrollLeft();
+    await page.mouse.wheel(0, -180);
+    await expect.poll(scrollLeft).toBeLessThan(afterWheelDown);
+    const afterWheelUp = await scrollLeft();
+    await page.mouse.wheel(180, 0);
+    await expect.poll(scrollLeft).toBeGreaterThan(afterWheelUp);
+
     await capture(page, 'timesheets-year-range');
     const lastEdit = entries.getByRole('button', { name: 'Edit time entry: Historical activity 838', exact: true });
     for (const width of [1920, 390]) {
@@ -2378,12 +2389,19 @@ test('keeps each context bar flush and scrolls dense content inside the viewport
             const scrollPane = label === 'Calendar' ? page.locator('#time-calendar-viewport')
                 : label === 'Projects' && width > 800 ? page.locator('#project-directory-panel')
                     : label === 'Timesheets' ? card : workspaceContent;
-            const moved = await scrollPane.evaluate(node => {
-                const before = node.scrollTop;
-                node.scrollTop = before ? 0 : node.scrollHeight;
-                return node.scrollTop !== before;
-            });
-            assert.equal(moved, true, `${label} should scroll at ${width}px`);
+            if (label === 'Timesheets') {
+                await scrollPane.evaluate(node => { node.scrollTop = 0; });
+                await scrollPane.hover();
+                await page.mouse.wheel(0, 400);
+                await expect.poll(() => scrollPane.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+            } else {
+                const moved = await scrollPane.evaluate(node => {
+                    const before = node.scrollTop;
+                    node.scrollTop = before ? 0 : node.scrollHeight;
+                    return node.scrollTop !== before;
+                });
+                assert.equal(moved, true, `${label} should scroll at ${width}px`);
+            }
             assert.equal(await page.evaluate(() => window.scrollY), 0);
             const pinned = await section.boundingBox();
             assert.ok(Math.abs(pinned.y - bar.height) <= 1);
