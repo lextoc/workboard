@@ -392,7 +392,7 @@ test('assigns and unassigns existing tickets and removes them from an incompatib
     await card.locator('.ticket-menu-trigger').click();
     await choose(card.locator('.ticket-project-select'), '');
     await expect(card).toBeHidden();
-    await expect(page.locator('#feedback')).toContainText('outside the selected project view');
+    await expect(page.locator('#save-snackbar:popover-open')).toContainText('outside the selected project view');
     await expect(page.locator('#project-filter').locator('.picker-trigger')).toBeFocused();
 });
 
@@ -407,7 +407,7 @@ test('creates and renames projects and keeps the saved project selected', async 
     await expect(page.locator('#project-name')).toBeFocused();
     await page.locator('#project-name').fill('New project');
     await page.locator('#save-project').click();
-    await expect(page.locator('#project-feedback')).toContainText('Project created.');
+    await expect(page.locator('#save-snackbar')).toHaveText('Project created.');
     await expect(projectRow(page, '00000000-0000-0000-0000-000000000003')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#project-name')).toHaveValue('New project');
     await expect(page.locator('#save-project')).toHaveText('Save name');
@@ -415,7 +415,7 @@ test('creates and renames projects and keeps the saved project selected', async 
     await chooseManagedProject(page, projectId);
     await page.locator('#project-name').fill('Renamed project');
     await page.locator('#save-project').click();
-    await expect(page.locator('#project-feedback')).toHaveText('Project renamed.');
+    await expect(page.locator('#save-snackbar')).toHaveText('Project renamed.');
     await expect(page.locator(`[data-ticket-id="${assignedId}"] .project-badge`)).toHaveText('Renamed project');
     await expect(page.locator('#delete-project')).toBeDisabled();
     await chooseWorkspace(page, '#show-board');
@@ -950,7 +950,7 @@ test('deletes empty projects with confirmation, handles failures, and protects a
     state.projectDeleteFailure = null;
     await page.locator('#delete-project').click();
     await page.locator('#confirm-delete').click();
-    await expect(page.locator('#project-feedback')).toHaveText('Project deleted.');
+    await expect(page.locator('#save-snackbar:popover-open')).toHaveText('Project deleted.');
     await expect(page.locator('#project-directory [aria-pressed=true]')).toHaveCount(0);
     await expect(page.locator('#delete-project')).toBeHidden();
     await expect(page.locator('#project-filter')).toHaveJSProperty('value', 'all');
@@ -1479,7 +1479,7 @@ test('renames an older Done ticket from Timesheets without changing its activity
     await title.fill('Historical migration review');
     await title.press('Control+Enter');
     await expect(history.getByRole('heading', { name: 'Historical migration review' })).toBeVisible();
-    await expect(history.getByText('Ticket saved.')).toBeVisible();
+    await expect(page.locator('#save-snackbar:popover-open')).toHaveText('Ticket saved.');
     assert.deepEqual(state.writes, [{ resource: 'tickets', id: historicalId, method: 'PUT',
         data: { title: 'Historical migration review', status: 'DONE', blocked: false, blockedNote: null, projectId } }]);
     await expect(history.getByText('Investigated the migration', { exact: true })).toBeVisible();
@@ -1632,6 +1632,10 @@ test('picks a day, previews logged time, and saves an entry using a dragged slot
     await choose(editor.locator('#entry-project'), projectId);
     await editor.getByRole('button', { name: 'Save entry' }).click();
     await expect(editor).toBeHidden();
+    const snackbar = page.locator('#save-snackbar:popover-open');
+    await expect(snackbar).toHaveText('Time entry saved.');
+    await expect(snackbar).toHaveCSS('position', 'fixed');
+    await expect(page.locator('#timesheets-feedback')).toBeEmpty();
     assert.deepEqual(state.writes[0].data, { projectId, activityTitle: 'Planned work', description: null,
         startTime: '2026-02-05T10:30:00.000Z', endTime: '2026-02-05T11:15:00.000Z' });
 });

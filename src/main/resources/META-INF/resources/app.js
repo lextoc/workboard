@@ -1,4 +1,6 @@
 const feedback = document.querySelector('#feedback');
+const snackbar = document.querySelector('#save-snackbar');
+let snackbarTimeout;
 const refreshButton = document.querySelector('#refresh');
 const projectFilter = document.querySelector('#project-filter');
 const boardFilterStatus = document.querySelector('#board-filter-status');
@@ -203,6 +205,19 @@ function setFieldError(field, message) {
     if (descriptions.length) field.setAttribute('aria-describedby', descriptions.join(' '));
     else field.removeAttribute('aria-describedby');
     return Boolean(message);
+}
+
+function hideSnackbar() {
+    clearTimeout(snackbarTimeout);
+    if (snackbar.matches(':popover-open')) snackbar.hidePopover();
+    snackbar.textContent = '';
+}
+
+function showSnackbar(message) {
+    clearTimeout(snackbarTimeout);
+    if (!snackbar.matches(':popover-open')) snackbar.showPopover();
+    snackbar.textContent = message;
+    snackbarTimeout = setTimeout(hideSnackbar, 6000);
 }
 
 function showFeedback(message, error = false) {
@@ -678,7 +693,7 @@ function positionTicket(id, status, beforeId) {
             placeTicket(result.ticket);
             reconcileBoardOrder();
             if (mobileBoard.matches && matchesView(savedTickets.get(id))) selectBoardLane(status, true);
-            showFeedback('Ticket order saved.');
+            showSnackbar('Ticket order saved.');
         } finally {
             positioningTicket = false;
         }
@@ -785,16 +800,11 @@ async function saveTicket(id, changes) {
     const ticket = normalizeTicket(await findTicket(id));
     editingTickets.delete(String(id));
     placeTicket(ticket);
-    const message = cardFor(id).querySelector('.ticket-feedback');
-    message.classList.add('sr-only');
-    message.textContent = 'Saved';
     const expectedProjectId = Object.hasOwn(changes, 'projectId') ? changes.projectId : current.projectId;
     if (ticket.projectId !== expectedProjectId) {
         throw new Error('The ticket was saved, but its project assignment was not applied. Refresh the board before trying again.');
     }
-    if (!matchesView(ticket)) {
-        showFeedback('Ticket saved. It is now outside the selected project view.');
-    }
+    showSnackbar(matchesView(ticket) ? 'Ticket saved.' : 'Ticket saved. It is now outside the selected project view.');
 }
 
 function canMove(id, status = null) {
@@ -1137,7 +1147,7 @@ function ticketCard(ticket) {
             card.remove();
             updateProjectFilter();
             applyProjectFilter();
-            showFeedback(`Deleted ticket #${id.slice(0, 8)}.`);
+            showSnackbar('Ticket deleted.');
             if (document.activeElement === document.body) {
                 const lane = document.querySelector(`[data-status="${ticket.status}"]`);
                 const add = lane.querySelector('.lane-create');
@@ -1327,7 +1337,7 @@ async function createTicket(title, status, projectId, onCreated) {
     if (ticket.projectId !== projectId) {
         throw new Error('The ticket was created, but its project assignment was not applied. Refresh the board before trying again.');
     }
-    showFeedback(`Ticket created in ${status}.${matchesView(ticket) ? '' : ' It is outside the selected project view.'}`);
+    showSnackbar(`Ticket created.${matchesView(ticket) ? '' : ' It is outside the selected project view.'}`);
     return ticket;
 }
 
@@ -1606,7 +1616,8 @@ async function mutateProject(action, successMessage) {
             updateProjectForm();
             persistDropdownPreferences();
         }
-        projectFeedback.textContent = refreshed ? successMessage : `${successMessage} Use Refresh projects to retry loading the list.`;
+        projectFeedback.textContent = refreshed ? '' : 'Use Refresh projects to retry loading the list.';
+        showSnackbar(successMessage);
         projectFeedback.classList.toggle('error', !refreshed);
         if (projectCatalogReady && !projectsView.hidden) {
             const target = projectDetails.hidden ? startNewProject : projectNameInput;
@@ -1676,7 +1687,8 @@ ticketLinksForm.addEventListener('submit', event => {
         return;
     }
     ticketUrlInput.value = prefix;
-    ticketUrlFeedback.textContent = prefix ? 'Ticket links saved.' : 'Ticket links cleared.';
+    ticketUrlFeedback.textContent = '';
+    showSnackbar(prefix ? 'Ticket links saved.' : 'Ticket links cleared.');
     for (const ticket of savedTickets.values()) {
         if (ticket.projectId !== id || !ticket.externalTicketNumber) continue;
         const label = boardTicketNumber(ticket);
@@ -1728,6 +1740,7 @@ function setPasswordVisibility(visible) {
 togglePassword.addEventListener('click', () => setPasswordVisibility(authPassword.type === 'password'));
 
 function showSignedOut(message = '', error = false) {
+    hideSnackbar();
     sessionGeneration++;
     currentAccount = null;
     dropdownStorageKey = null;
@@ -1957,7 +1970,7 @@ logoutButton.addEventListener('click', async () => {
 });
 
 const timesheets = createTimesheets({
-    api, searchApi, findTicket, updateTicket, getTicketUrlPrefix, getBoardTicket: id => savedTickets.get(id),
+    showSnackbar, api, searchApi, findTicket, updateTicket, getTicketUrlPrefix, getBoardTicket: id => savedTickets.get(id),
     getProjects: () => [...savedProjects.values()].sort((first, second) => first.name.localeCompare(second.name)),
     projectsAvailable: () => projectCatalogReady,
     onChange: () => {

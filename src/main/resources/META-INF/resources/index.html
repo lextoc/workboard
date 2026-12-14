@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light">
     <title>Workboard</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=board-ticket-order">
+    <link rel="stylesheet" href="styles.css?v=save-snackbar">
     <link rel="stylesheet" href="calendar.css?v=entry-planner">
     <link rel="stylesheet" href="statistics.css?v=type-scale">
     <script src="icons.js?v=9" defer></script>
@@ -15,11 +15,11 @@
     <script src="ticket-links.js?v=event-links" defer></script>
     <script src="calendar.js?v=entry-planner" defer></script>
     <script src="timesheet-export.js?v=entity-search" defer></script>
-    <script src="timesheets.js?v=wheel-scroll" defer></script>
+    <script src="timesheets.js?v=save-snackbar" defer></script>
     <script src="command-palette.js?v=entity-search" defer></script>
     <script src="statistics.js?v=entity-search" defer></script>
     <script src="project-tickets.js?v=entity-search" defer></script>
-    <script src="app.js?v=server-ticket-order" defer></script>
+    <script src="app.js?v=save-snackbar" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#board" hidden>Skip to board</a>
@@ -706,5 +706,6 @@
     <div id="ticket-time-entries" class="time-entries"></div>
     <div class="dialog-actions"><button type="button" id="back-to-command-palette" class="secondary" hidden>Back to results</button><button type="button" id="log-from-history" aria-label="Log time" hidden></button></div>
 </dialog>
+<div id="save-snackbar" popover="manual" role="status" aria-atomic="true"></div>
 </body>
 </html>
