@@ -1,4 +1,4 @@
-function createTimesheets({ api, searchApi, findTicket, updateTicket, getTicketUrlPrefix, getBoardTicket, getProjects, projectsAvailable, onChange, onBusy, onProjectFilter, confirmDeletion }) {
+function createTimesheets({ showSnackbar, api, searchApi, findTicket, updateTicket, getTicketUrlPrefix, getBoardTicket, getProjects, projectsAvailable, onChange, onBusy, onProjectFilter, confirmDeletion }) {
     const view = document.querySelector('#timesheets-view');
     const from = document.querySelector('#time-from');
     const through = document.querySelector('#time-through');
@@ -1470,7 +1470,8 @@ function createTimesheets({ api, searchApi, findTicket, updateTicket, getTicketU
             if (revision !== expected) return;
             entries[index] = saved;
             renderEntries();
-            message(feedback, 'Time updated.');
+            message(feedback, '');
+            showSnackbar('Time updated.');
             onChange();
         } catch (error) {
             if (revision !== expected) return;
@@ -1494,7 +1495,9 @@ function createTimesheets({ api, searchApi, findTicket, updateTicket, getTicketU
                 recentProject = saved.projectId;
                 saveViewPreference();
             }
+            message(status, '');
             if (editor.open) editor.close();
+            showSnackbar(notice);
             if (historyDialog.open && historyTicket) {
                 void showHistory(historyTicket, historyTrigger, returnFromHistory, saved?.id);
             }
@@ -1508,7 +1511,6 @@ function createTimesheets({ api, searchApi, findTicket, updateTicket, getTicketU
                     setProjectFilter(saved.projectId);
                 }
                 await reload();
-                if (revision === expected && !feedback.classList.contains('error')) message(feedback, notice);
                 if (document.activeElement === document.body && !document.querySelector('dialog[open]')) newEntry.focus();
             }
             onChange();
@@ -1840,7 +1842,8 @@ function createTimesheets({ api, searchApi, findTicket, updateTicket, getTicketU
             }
             renderHistoryTicket(saved);
             showHistoryEdit(false);
-            historyEditMessage('Ticket saved.');
+            historyEditMessage('');
+            showSnackbar('Ticket saved.');
             editHistoryTicket.focus();
             onChange();
         } catch (error) {

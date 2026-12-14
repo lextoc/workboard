@@ -132,7 +132,7 @@ test('calendar selects, moves, resizes and reverts entries against Workboard', {
     assert.equal(stretchedResponse.status(), 200);
     const stretched = await stretchedResponse.json();
     assert.equal(stretched.endTime, next + 'T09:30:00Z');
-    await expect(page.locator('#timesheets-feedback')).toHaveText('Time updated.');
+    await expect(page.locator('#save-snackbar:popover-open')).toHaveText('Time updated.');
 
     const startHandle = await wrapper.locator('[data-calendar-resize="start"]').boundingBox();
     const extending = page.waitForResponse(response => response.request().method() === 'PUT' && response.url().includes('/api/time-entries/'));
@@ -140,7 +140,7 @@ test('calendar selects, moves, resizes and reverts entries against Workboard', {
     const extendedResponse = await extending;
     assert.equal(extendedResponse.status(), 200);
     assert.equal((await extendedResponse.json()).startTime, next + 'T07:45:00Z');
-    await expect(page.locator('#timesheets-feedback')).toHaveText('Time updated.');
+    await expect(page.locator('#save-snackbar:popover-open')).toHaveText('Time updated.');
 
     const pattern = '**/api/time-entries/' + moved.id;
     await page.route(pattern, route => route.fulfill({ status: 409, json: { message: 'Entry changed in another tab.' } }));
