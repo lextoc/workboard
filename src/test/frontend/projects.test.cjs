@@ -392,7 +392,7 @@ test('assigns and unassigns existing tickets and removes them from an incompatib
     await card.locator('.ticket-menu-trigger').click();
     await choose(card.locator('.ticket-project-select'), '');
     await expect(card).toBeHidden();
-    await expect(page.locator('#feedback')).toContainText('outside the selected project view');
+    await expect(page.locator('#save-snackbar:popover-open')).toContainText('outside the selected project view');
     await expect(page.locator('#project-filter').locator('.picker-trigger')).toBeFocused();
 });
 
