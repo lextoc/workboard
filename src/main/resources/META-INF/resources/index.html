@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light">
     <title>Workboard</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=save-snackbar">
+    <link rel="stylesheet" href="styles.css?v=workspace-frame">
     <link rel="stylesheet" href="calendar.css?v=entry-planner">
     <link rel="stylesheet" href="statistics.css?v=type-scale">
     <script src="icons.js?v=9" defer></script>
@@ -19,7 +19,7 @@
     <script src="command-palette.js?v=entity-search" defer></script>
     <script src="statistics.js?v=entity-search" defer></script>
     <script src="project-tickets.js?v=entity-search" defer></script>
-    <script src="app.js?v=save-snackbar" defer></script>
+    <script src="app.js?v=workspace-frame" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#board" hidden>Skip to board</a>
@@ -39,6 +39,9 @@
         <div id="account-menu" popover="auto" role="group" aria-label="Account">
             <p id="account-email"></p>
             <p id="account-feedback" class="hint" role="status" hidden></p>
+            <button id="workspace-theme-toggle" type="button" class="quiet" aria-pressed="false">
+                Dark navigation <span class="workspace-theme-switch" aria-hidden="true"></span>
+            </button>
             <button id="logout" type="button" class="quiet" autofocus><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#logout"></use></svg> Log out</button>
         </div>
     </div>

@@ -1920,6 +1920,28 @@ workspaceRail.addEventListener('click', event => {
 mobileBoard.addEventListener('change', placeWorkspaceNavigation);
 placeWorkspaceNavigation();
 
+const workspaceThemeToggle = document.querySelector('#workspace-theme-toggle');
+const workspaceThemeKey = 'workboard.workspace-theme.v1';
+
+function setWorkspaceTheme(theme) {
+    document.documentElement.dataset.workspaceTheme = theme;
+    workspaceThemeToggle.setAttribute('aria-pressed', String(theme === 'dark'));
+}
+
+try {
+    setWorkspaceTheme(localStorage.getItem(workspaceThemeKey) === 'dark' ? 'dark' : 'light');
+} catch {
+    setWorkspaceTheme('light');
+}
+
+workspaceThemeToggle.addEventListener('click', () => {
+    const theme = document.documentElement.dataset.workspaceTheme === 'dark' ? 'light' : 'dark';
+    setWorkspaceTheme(theme);
+    try {
+        localStorage.setItem(workspaceThemeKey, theme);
+    } catch {}
+});
+
 function positionAccountMenu() {
     if (accountMenu.matches(':popover-open')) positionPickerPanel(accountTrigger, accountMenu, { minWidth: 250, maxHeight: 220 });
 }
