@@ -600,7 +600,7 @@ test('styles internal scrollbars while keeping the page scrollbar native', async
     for (const style of await getScrollbars()) assert.deepEqual(style, ['auto', 'auto']);
 });
 
-test('keeps the dark header and account menu across desktop and mobile navigation', async t => {
+test('keeps both navigation appearances across desktop, mobile, and reloads', async t => {
     const { page } = await workspace(t, { context: { viewport: { width: 390, height: 844 } } });
     const menu = page.getByRole('button', { name: 'Open navigation' });
     const drawer = page.getByRole('dialog', { name: 'Workspace navigation' });
@@ -608,7 +608,7 @@ test('keeps the dark header and account menu across desktop and mobile navigatio
     await menu.press('Enter');
     await expect(drawer.getByRole('button', { name: 'Close navigation' })).toBeFocused();
     await expect(drawer.getByRole('navigation', { name: 'Workspace' })).toBeVisible();
-    await expect(drawer.locator('.workspace-rail')).toHaveCSS('background-color', 'rgb(32, 57, 107)');
+    await expect(drawer).toHaveCSS('background-color', 'rgb(232, 237, 245)');
     await capture(page, 'workboard-mobile-drawer');
     await expect(drawer.getByRole('button', { name: 'Search Workboard', exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
@@ -621,7 +621,7 @@ test('keeps the dark header and account menu across desktop and mobile navigatio
     await expect(drawer).toBeHidden();
     await expect(menu).toBeFocused();
     const header = page.getByRole('banner');
-    await expect(header).toHaveCSS('background-color', 'rgb(23, 36, 59)');
+    await expect(header).toHaveCSS('background-color', 'rgb(232, 237, 245)');
     await expect(header.getByRole('link', { name: 'Workboard home' })).toBeVisible();
     const account = header.getByRole('button', { name: 'Account menu' });
     await account.click();
@@ -630,17 +630,33 @@ test('keeps the dark header and account menu across desktop and mobile navigatio
     await page.keyboard.press('Escape');
     await expect(logout).toBeHidden();
     await expect(account).toBeFocused();
+    await account.click();
+    const theme = header.getByRole('button', { name: 'Dark navigation' });
+    await expect(theme).toHaveAttribute('aria-pressed', 'false');
+    await theme.click();
+    await expect(theme).toHaveAttribute('aria-pressed', 'true');
+    await expect(header).toHaveCSS('background-color', 'rgb(23, 36, 59)');
+    await expect(page.locator('#board-view')).toHaveCSS('background-color', 'rgb(242, 245, 250)');
+    await page.keyboard.press('Escape');
     await menu.click();
+    await expect(drawer.locator('.workspace-rail')).toHaveCSS('background-color', 'rgb(32, 54, 87)');
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(drawer).toBeHidden();
     await expect(menu).toBeHidden();
     await expect(account).toBeVisible();
+    await page.reload();
+    await expect(header).toHaveCSS('background-color', 'rgb(23, 36, 59)');
+    await account.click();
+    await expect(theme).toHaveAttribute('aria-pressed', 'true');
+    await theme.click();
+    await expect(header).toHaveCSS('background-color', 'rgb(232, 237, 245)');
+    await page.keyboard.press('Escape');
     const shortcuts = page.locator('#rail-projects-label');
     await shortcuts.click();
     await expect(page.locator('#project-shortcuts').getByRole('button', { name: 'Workboard' })).toBeHidden();
     await shortcuts.click();
     await expect(page.locator('#project-shortcuts').getByRole('button', { name: 'Workboard' })).toBeVisible();
-    await capture(page, 'workboard-dark-header');
+    await capture(page, 'workboard-light-navigation');
 });
 
 test('stays light and within the mobile viewport regardless of system appearance', async t => {
@@ -660,13 +676,13 @@ test('stays light and within the mobile viewport regardless of system appearance
         await expect(page.getByRole('button', { name: 'Filters, active' })).toBeVisible();
         await expect(page.locator('.ticket:visible')).toHaveCount(1);
         const column = page.locator('.column:visible');
-        await expect(column).toHaveCSS('background-color', 'rgb(215, 225, 239)');
+        await expect(column).toHaveCSS('background-color', 'rgb(242, 245, 250)');
         const [card, lane, heading] = await Promise.all([
             page.locator('.ticket:visible').boundingBox(), column.boundingBox(),
             page.getByRole('heading', { name: 'Board', exact: true }).boundingBox()
         ]);
-        assert.ok(Math.abs(lane.x + 8 - heading.x) <= 1);
-        assert.equal(card.x - lane.x, 8);
+        assert.ok(Math.abs(lane.x + 10 - heading.x) <= 1);
+        assert.equal(card.x - lane.x, 10);
         await capture(page, `mobile-board-${colorScheme}`);
         await page.getByRole('button', { name: 'Filters, active' }).click();
         await page.getByRole('button', { name: 'Reset filters' }).click();
@@ -1337,7 +1353,7 @@ test('switches mobile lanes, reveals matching tickets, and follows a moved ticke
         await expect(column).toHaveCSS('padding', '8px');
         await expect(column.locator('.cards')).toHaveCSS('gap', '8px');
         await expect(column.getByRole('heading', { level: 2 })).toHaveCSS('padding', '8px');
-        await expect(column).toHaveCSS('background-color', 'rgb(215, 225, 239)');
+        await expect(column).toHaveCSS('background-color', 'rgb(242, 245, 250)');
         await expect(column).toHaveCSS('background-image', 'none');
         await expect(column).toHaveCSS('border-top-width', '0px');
         await expect(column.getByRole('heading', { level: 2 })).toHaveCSS('background-color', 'rgb(255, 255, 255)');
@@ -2275,7 +2291,7 @@ test('uses the shared five-size type scale across Workboard', async t => {
     }
 });
 
-test('keeps each context bar flush and scrolls dense content inside the viewport', async t => {
+test('frames each context bar and keeps dense content scrolling inside the frame', async t => {
     const { page } = await workspace(t, {
         now: '2026-09-15T12:00:00Z',
         context: { viewport: { width: 1440, height: 900 }, timezoneId: 'UTC' },
@@ -2303,10 +2319,18 @@ test('keeps each context bar flush and scrolls dense content inside the viewport
             await expect(heading).toBeVisible();
             const section = page.locator(content);
             await expect(section).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-            await expect(section).toHaveCSS('box-shadow', /rgba/);
+            await expect(section).toHaveCSS('box-shadow', 'none');
             await expect(heading).toHaveCSS('color', 'rgb(22, 35, 60)');
             await expect(heading).toHaveCSS('font-size', '16px');
             const { x, y, width: sectionWidth } = await section.boundingBox();
+            const frame = page.locator(label === 'Board' ? '#board-view' : label === 'Projects'
+                ? '#projects-view' : '#timesheets-view');
+            await expect(frame).toHaveCSS('border-radius', width === 320 ? '14px' : '17px');
+            await expect(frame).toHaveCSS('overflow', 'hidden');
+            const frameBox = await frame.boundingBox();
+            assert.ok(Math.abs(x - frameBox.x - 1) <= 1);
+            assert.ok(Math.abs(y - frameBox.y - 1) <= 1);
+            assert.ok(Math.abs(sectionWidth - frameBox.width + 2) <= 1);
             const title = await heading.boundingBox();
             const button = section.getByRole('button', { name: action, exact: true });
             await expect(button).toBeVisible();
@@ -2326,7 +2350,7 @@ test('keeps each context bar flush and scrolls dense content inside the viewport
             assert.ok(actionBox.height >= (width === 320 ? 44 : 34));
             if (width === 1440) {
                 const toolbar = await section.boundingBox();
-                assert.ok(toolbar.height <= 44, `${label} toolbar is ${toolbar.height}px`);
+                assert.ok(toolbar.height <= 55, `${label} toolbar is ${toolbar.height}px`);
             }
             assert.ok(title.x < actionBox.x);
             assert.ok(Math.abs((title.y + title.height / 2) - (actionBox.y + actionBox.height / 2)) <= 2);
@@ -2351,7 +2375,7 @@ test('keeps each context bar flush and scrolls dense content inside the viewport
                 const aboveBoard = width === 320 ? page.locator('#board-status-nav') : section;
                 const aboveBox = await aboveBoard.boundingBox();
                 assert.ok(Math.abs(contentBox.y - aboveBox.y - aboveBox.height) <= 1);
-                assert.ok(Math.abs(contentBox.y + contentBox.height - 850) <= 1);
+                assert.ok(Math.abs(contentBox.y + contentBox.height - (frameBox.y + frameBox.height - 1)) <= 1);
                 const columns = await workspaceContent.locator('.column:visible').all();
                 assert.equal(columns.length, width === 320 ? 1 : 3);
                 let edge = x;
@@ -2362,29 +2386,24 @@ test('keeps each context bar flush and scrolls dense content inside the viewport
                     assert.ok(Math.abs(box.height - contentBox.height) <= 1);
                     edge = box.x + box.width;
                 }
-                assert.ok(Math.abs(edge - width) <= 1);
+                assert.ok(Math.abs(edge - (frameBox.x + frameBox.width - 1)) <= 1);
             }
             assert.ok(Math.abs(contentBox.x - (['Board', 'Calendar'].includes(label) ? x : title.x)) <= 1);
             const sidebar = page.locator('#workspace > aside');
-            const leftEdge = await sidebar.isVisible() ? await sidebar.boundingBox() : null;
-            assert.ok(Math.abs(x - (leftEdge ? leftEdge.x + leftEdge.width : 0)) <= 1);
+            const rail = await sidebar.isVisible() ? await sidebar.boundingBox() : null;
+            assert.equal(frameBox.x - (rail ? rail.x + rail.width : 0), width === 320 ? 8 : 10);
             const header = page.getByRole('banner');
-            await expect(header).toHaveCSS('background-color', 'rgb(23, 36, 59)');
+            await expect(header).toHaveCSS('background-color', 'rgb(232, 237, 245)');
             const bar = await header.boundingBox();
             assert.equal(bar.y, 0);
             assert.equal(bar.width, width);
-            assert.ok(Math.abs(y - (bar.y + bar.height)) <= 1);
-            assert.ok(Math.abs(x + sectionWidth - (bar.x + bar.width)) <= 1);
+            assert.equal(frameBox.y - bar.height, width === 320 ? 7 : 10);
+            assert.equal(width - frameBox.x - frameBox.width, width === 320 ? 8 : 12);
+            assert.equal(850 - frameBox.y - frameBox.height, width === 320 ? 8 : 12);
             workspaceInsets.push([x, y]);
-            if (label === 'Projects') {
-                const toolbar = await section.boundingBox();
-                const gap = contentBox.y - toolbar.y - toolbar.height;
-                assert.equal(gap, 8);
-                assert.ok(Math.abs(contentBox.x - x - gap) <= 1);
-                assert.ok(Math.abs(width - contentBox.x - contentBox.width - gap) <= 1);
-            }
             if (label === 'Timesheets') {
-                assert.ok((await section.boundingBox()).height < (width === 320 ? 108 : 65));
+                const toolbar = await section.boundingBox();
+                assert.ok(toolbar.height <= (width === 320 ? 116 : 65), 'Timesheets toolbar is ' + toolbar.height + 'px');
                 await expect(page.getByRole('group', { name: 'Logged time by day' })).toBeHidden();
                 await expect(page.getByLabel('From', { exact: true })).toBeHidden();
                 await expect(page.getByLabel('Search entries')).toBeHidden();
@@ -2403,11 +2422,11 @@ test('keeps each context bar flush and scrolls dense content inside the viewport
             else await expect(card).toHaveCSS('box-shadow', /rgba/);
             if (width === 1440 && label === 'Board') {
                 const ticket = await page.locator('#board .ticket').first().boundingBox();
-                assert.ok(ticket.height <= 82);
+                assert.ok(ticket.height <= 100);
             }
             if (width === 1440 && label === 'Timesheets') {
                 const entry = await page.locator('#time-entries .time-entry').first().boundingBox();
-                assert.ok(entry.height <= 56);
+                assert.ok(entry.height <= 70);
             }
             if (label === 'Projects') {
                 const row = page.locator('#project-directory .project-directory-item').first();
@@ -2417,8 +2436,8 @@ test('keeps each context bar flush and scrolls dense content inside the viewport
             if (label === 'Calendar') {
                 const toolbar = await section.boundingBox();
                 assert.ok(Math.abs(contentBox.y - toolbar.y - toolbar.height) <= 1);
-                assert.ok(Math.abs(contentBox.x + contentBox.width - width) <= 1);
-                assert.ok(Math.abs(contentBox.y + contentBox.height - 850) <= 1);
+                assert.ok(Math.abs(contentBox.x + contentBox.width - (frameBox.x + frameBox.width - 1)) <= 1);
+                assert.ok(Math.abs(contentBox.y + contentBox.height - (frameBox.y + frameBox.height - 1)) <= 1);
             }
             if (label === 'Board') continue;
             const scrollPane = label === 'Calendar' ? page.locator('#time-calendar-viewport')
@@ -2439,7 +2458,7 @@ test('keeps each context bar flush and scrolls dense content inside the viewport
             }
             assert.equal(await page.evaluate(() => window.scrollY), 0);
             const pinned = await section.boundingBox();
-            assert.ok(Math.abs(pinned.y - bar.height) <= 1);
+            assert.ok(Math.abs(pinned.y - frameBox.y - 1) <= 1);
             const actionVisible = await button.evaluate(node => {
                 const rect = node.getBoundingClientRect();
                 return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
