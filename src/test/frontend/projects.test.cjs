@@ -2397,7 +2397,15 @@ test('frames each context bar and keeps dense content scrolling inside the frame
             const bar = await header.boundingBox();
             assert.equal(bar.y, 0);
             assert.equal(bar.width, width);
-            assert.equal(frameBox.y - bar.height, width === 320 ? 7 : 10);
+            assert.equal(frameBox.y, width === 320 ? 59 : 62);
+            assert.equal(frameBox.y, bar.height);
+            for (const selector of ['.brand', '#open-command-palette', '#account-trigger', '#open-workspace-drawer:visible']) {
+                const controls = await header.locator(selector).all();
+                for (const control of controls) {
+                    const box = await control.boundingBox();
+                    assert.ok(Math.abs((box.y - bar.y) - (frameBox.y - box.y - box.height)) <= 1, selector);
+                }
+            }
             assert.equal(width - frameBox.x - frameBox.width, width === 320 ? 8 : 12);
             assert.equal(850 - frameBox.y - frameBox.height, width === 320 ? 8 : 12);
             workspaceInsets.push([x, y]);

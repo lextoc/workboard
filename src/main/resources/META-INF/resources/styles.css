@@ -92,10 +92,13 @@
 [hidden] { display: none !important; }
 body { margin: 0; min-height: 100svh; font-size: var(--type-body); line-height: var(--leading-body); }
 main { padding-inline: var(--workspace-gutter); }
-html:has(#workspace:not([hidden])) { overflow: hidden; }
+html:has(#workspace:not([hidden])) {
+    --app-bar-height: 62px;
+    overflow: hidden;
+}
 main:has(> #workspace:not([hidden])) {
     height: calc(100dvh - var(--app-bar-height));
-    padding: 10px 12px 12px 8px;
+    padding: 0 12px 12px 8px;
     background: var(--workspace-shell);
     overflow: clip;
 }
@@ -1060,7 +1063,8 @@ button.time-edit-action { min-height: 34px; color: var(--accent); }
 .time-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); }
 
 @media (max-width: 800px) {
-    main:has(> #workspace:not([hidden])) { padding: 7px 8px 8px; }
+    html:has(#workspace:not([hidden])) { --app-bar-height: 59px; }
+    main:has(> #workspace:not([hidden])) { padding: 0 8px 8px; }
     #workspace { display: block; }
     #workspace > :is(#board-view, #timesheets-view, #projects-view, #project-tickets-view, #statistics-view, #export-view) {
         --workspace-gutter: 10px;
