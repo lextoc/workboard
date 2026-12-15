@@ -307,7 +307,7 @@ test('filters assigned and unassigned tickets and updates visible counts', async
     const empty = page.locator('#todo-column .empty');
     const add = page.getByRole('button', { name: 'Add a ticket to To do' });
     await expect(empty).toHaveCSS('background-color', 'rgb(233, 239, 255)');
-    await expect(add).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(add).toHaveCSS('background-color', 'rgb(249, 251, 254)');
     const [emptyBox, addBox] = await Promise.all([empty.boundingBox(), add.boundingBox()]);
     assert.equal(addBox.x, emptyBox.x);
     assert.equal(addBox.width, emptyBox.width);
@@ -1083,7 +1083,7 @@ test('checks the session before loading private resources and logs in with CSRF 
     await expect(page.locator('#workspace')).toBeVisible();
     await expect(page.locator('#feedback')).toHaveText('Tickets refreshed.');
     await expect(page.locator('#account-email')).toHaveText('alex@example.com');
-    await expect(main).toHaveCSS('background-image', /^radial-gradient/);
+    await expect(main).toHaveCSS('background-color', 'rgb(232, 237, 245)');
     assert.equal(state.authWrites[0].id, 'login');
     assert.equal(state.authWrites[0].headers.origin, origin);
     assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => /token|session|password/i.test(key))), false);
@@ -1350,9 +1350,9 @@ test('switches mobile lanes, reveals matching tickets, and follows a moved ticke
     await expect(page.locator('.column:visible')).toHaveCount(3);
     await expect(page.locator('#board')).toHaveCSS('column-gap', 'normal');
     for (const column of await page.locator('.column:visible').all()) {
-        await expect(column).toHaveCSS('padding', '8px');
-        await expect(column.locator('.cards')).toHaveCSS('gap', '8px');
-        await expect(column.getByRole('heading', { level: 2 })).toHaveCSS('padding', '8px');
+        await expect(column).toHaveCSS('padding', '14px');
+        await expect(column.locator('.cards')).toHaveCSS('gap', '14px');
+        await expect(column.getByRole('heading', { level: 2 })).toHaveCSS('padding', '14px');
         await expect(column).toHaveCSS('background-color', 'rgb(242, 245, 250)');
         await expect(column).toHaveCSS('background-image', 'none');
         await expect(column).toHaveCSS('border-top-width', '0px');
@@ -1936,12 +1936,12 @@ test('shows the year on historical dates and on both sides of New Year', async t
     await expect(heading('January review')).not.toContainText('2026');
     await page.setViewportSize({ width: 1920, height: 900 });
     const days = page.locator('#time-entries');
-    await expect(days).toHaveCSS('gap', '8px');
-    await expect(days.locator('.time-day-heading').first()).toHaveCSS('padding', '8px');
-    await expect(days.locator('.time-entry').first()).toHaveCSS('padding', '8px');
+    await expect(days).toHaveCSS('gap', '14px');
+    await expect(days.locator('.time-day-heading').first()).toHaveCSS('padding', '14px');
+    await expect(days.locator('.time-entry').first()).toHaveCSS('padding', '14px');
     const [first, second] = await Promise.all([days.locator('.time-day').nth(0).boundingBox(),
         days.locator('.time-day').nth(1).boundingBox()]);
-    assert.ok(Math.abs(second.x - first.x - first.width - 8) <= 1);
+    assert.ok(Math.abs(second.x - first.x - first.width - 14) <= 1);
     await capture(page, 'timesheets-matched-gutters');
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole('button', { name: 'Choose date range' }).click();
