@@ -1,0 +1,125 @@
+@font-face {
+    font-family: Manrope;
+    src: url("manrope-latin-wght.woff2") format("woff2");
+    font-weight: 200 800;
+    font-display: swap;
+}
+
+* { box-sizing: border-box; }
+body {
+    --ink: #0c2142;
+    --blue: #154ec5;
+    margin: 0;
+    font: 480 1.0625rem/1.72 Manrope, system-ui, sans-serif;
+    color: #324966;
+    overflow-wrap: anywhere;
+}
+a { color: var(--blue); text-underline-offset: .2em; }
+a:hover { text-decoration-thickness: 2px; }
+a:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+.skip { position: absolute; top: -10rem; left: 12px; padding: 10px 20px; background: white; }
+.skip:focus { top: 16px; }
+header {
+    min-height: clamp(340px, 26vw, 410px);
+    text-align: center;
+    color: var(--ink);
+    background:
+        linear-gradient(#edf9ffc4, #eff9ff77 57%, transparent 90%),
+        url("meadow.webp") center 54% / cover no-repeat #cfedff;
+}
+.bar, footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: min(1190px, 88%);
+    min-height: 92px;
+    margin: 0 auto;
+}
+.bar a, nav a, footer a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--ink);
+    text-decoration: none;
+    font-weight: 750;
+}
+.brand { font-size: 25px; letter-spacing: -.055em; }
+.bar .back {
+    border-radius: 40px;
+    background: var(--ink);
+    color: white;
+    padding: 9px 18px;
+    font-size: 14px;
+}
+.back:hover { background: #1b385f; }
+h1 {
+    font-size: clamp(3.25rem, 5.7vw, 5.5rem);
+    font-weight: 800;
+    letter-spacing: -.055em;
+    word-spacing: .075em;
+    line-height: 1.12;
+    margin: clamp(28px, 2.4vw, 44px) 0 0;
+}
+h1 em { font: italic 1.1em/1 Georgia, "Times New Roman", serif; letter-spacing: -.045em; color: var(--blue); }
+header p { margin: 14px 0 0; font-size: .9375rem; font-weight: 650; }
+.layout {
+    display: grid;
+    grid-template-columns: 196px minmax(0, 680px);
+    justify-content: center;
+    gap: clamp(40px, 6vw, 100px);
+    width: min(90%, 1100px);
+    margin: 64px auto 80px;
+}
+nav { position: sticky; top: 32px; align-self: start; display: grid; gap: 4px; }
+nav a { font-size: .9375rem; padding: 10px 16px; border-radius: 10px; }
+nav a:hover { background: #f5f8fc; }
+nav a[aria-current] { color: var(--blue); background: #eaf2ff; }
+main { scroll-margin-top: 30px; }
+.lead { font-size: 1.22em; line-height: 1.55; color: var(--ink); letter-spacing: -.015em; font-weight: 600; }
+h2 { color: var(--ink); margin: 1.7em 0 .55em; line-height: 1.25; letter-spacing: -.035em; font-weight: 800; }
+main p, ul, dl { margin: 0 0 1em; }
+ul { padding-left: 1.2em; }
+li { padding-left: .25em; margin-bottom: .7em; }
+li::marker { color: var(--blue); }
+strong, dt { color: var(--ink); font-weight: 750; }
+dd { margin: .15em 0 1em; }
+code { display: inline-block; max-width: 100%; background: #edf4ff; color: #1c4889; font-size: .92em; border-radius: 4px; padding: 0 3px; }
+footer { border-top: 1px solid #dee7f1; font-size: .9375rem; }
+footer a:hover { color: var(--blue); }
+@media (max-width: 800px) {
+    .bar, footer { min-height: 74px; width: 90%; }
+    .brand { font-size: 21px; gap: 6px; }
+    .brand img { width: 31px; height: 31px; }
+    .bar .back { font-size: 13px; padding: 8px 13px; gap: 6px; }
+    .layout { grid-template-columns: minmax(0, 1fr); margin: 24px auto 50px; gap: 32px; }
+    nav { position: static; grid-template-columns: repeat(3, 1fr); }
+    nav a { justify-content: center; padding: 8px 3px; font-size: .875rem; line-height: 1.35; min-height: 44px; text-align: center; }
+    header { min-height: 285px; }
+    body { font-size: 1rem; }
+    h2 { font-size: 1.4rem; }
+}
+@media (max-width: 560px) {
+    header {
+        background:
+            linear-gradient(#edf9ffbb, #eff9ff8c 56%, transparent 93%),
+            url("meadow-portrait.webp") center 72% / cover no-repeat #cfedff;
+    }
+    h1 { font-size: clamp(2.4rem, 11vw, 3.25rem); }
+    header p { font-size: .8125rem; }
+    .lead { font-size: 1.125rem; }
+    .bar .back { background: transparent; padding: 9px 0; color: var(--ink); }
+    nav a { font-size: .8125rem; }
+}
+@media (max-width: 380px) {
+    .brand { font-size: 18px; }
+    .brand img { width: 26px; height: 26px; }
+    .bar .back, nav a { font-size: .75rem; }
+}
+@media print {
+    .bar, footer, nav, .skip { display: none; }
+    header { min-height: 0; background: none; }
+    h1 { font-size: 28pt; margin-top: 0; }
+    h2 { break-after: avoid; }
+    .layout { display: block; width: 100%; margin: 1.5em 0; }
+    body { font-size: 11pt; }
+}

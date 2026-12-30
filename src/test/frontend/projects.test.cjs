@@ -10,6 +10,11 @@ const projectId = '00000000-0000-0000-0000-000000000001';
 const otherProjectId = '00000000-0000-0000-0000-000000000002';
 const assignedId = '00000000-0000-0000-0000-000000000011';
 const unassignedId = '00000000-0000-0000-0000-000000000012';
+const legalPages = {
+    'privacy.html': 'Privacy notice',
+    'terms.html': 'Terms of use',
+    'cookies.html': 'Cookie policy'
+};
 let server;
 let browser;
 let origin;
@@ -20,7 +25,8 @@ before(async () => {
             '/icons.js': 'icons.js', '/icons.svg': 'icons.svg', '/picker.js': 'picker.js', '/date-picker.js': 'date-picker.js', '/timesheets.js': 'timesheets.js', '/timesheet-export.js': 'timesheet-export.js', '/calendar.js': 'calendar.js',
             '/calendar.css': 'calendar.css', '/statistics.css': 'statistics.css', '/statistics.js': 'statistics.js', '/ticket-links.js': 'ticket-links.js', '/command-palette.js': 'command-palette.js', '/favicon.svg': 'favicon.svg', '/project-tickets.js': 'project-tickets.js',
             '/landing.css': 'landing.css', '/landing.js': 'landing.js', '/meadow.webp': 'meadow.webp', '/meadow-portrait.webp': 'meadow-portrait.webp',
-            '/manrope-latin-wght.woff2': 'manrope-latin-wght.woff2' };
+            '/manrope-latin-wght.woff2': 'manrope-latin-wght.woff2', '/legal.css': 'legal.css',
+            '/privacy.html': 'privacy.html', '/terms.html': 'terms.html', '/cookies.html': 'cookies.html' };
         const file = files[new URL(request.url, 'http://localhost').pathname];
         if (!file) {
             response.writeHead(404).end();
@@ -1066,6 +1072,44 @@ test('recovers from malformed dropdown preferences and works when storage is blo
     await expect(unavailable.page.locator('#new-ticket-project')).toHaveJSProperty('value', otherProjectId);
 });
 
+
+test('links to all legal pages from the landing footer, signup form and account menu', async t => {
+    const { page } = await workspace(t, { state: { authenticated: false } });
+    for (const href of Object.keys(legalPages)) {
+        await expect(page.locator(`#landing footer a[href="${href}"]`)).toBeVisible();
+    }
+    await page.locator('#landing-start').click();
+    for (const href of Object.keys(legalPages)) {
+        const link = page.locator(`#auth-form a[href="${href}"]`);
+        await expect(link).toBeVisible();
+        await expect(link).toHaveAttribute('target', '_blank');
+        await expect(link).toHaveAttribute('rel', /\bnoopener\b/);
+    }
+
+    const { page: signedIn } = await workspace(t);
+    await signedIn.getByRole('button', { name: 'Account menu' }).click();
+    for (const href of Object.keys(legalPages)) {
+        await expect(signedIn.locator(`#account-menu a[href="${href}"]`)).toBeVisible();
+    }
+});
+
+test('legal pages fit a phone and work without JavaScript or API requests', async t => {
+    const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 740 } });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    const requests = [];
+    page.on('request', request => {
+        if (new URL(request.url()).pathname.startsWith('/api/')) requests.push(request.url());
+    });
+    for (const [href, title] of Object.entries(legalPages)) {
+        await page.goto(origin + '/' + href);
+        await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible();
+        await expect(page.locator('nav a[aria-current="page"]')).toHaveAttribute('href', href);
+        await expect(page.locator('a[href="./"]').first()).toBeVisible();
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, href);
+    }
+    assert.deepEqual(requests, []);
+});
 
 test('moves, times and resets demo tickets without accessing private resources', async t => {
     const { page, state } = await workspace(t, { state: { authenticated: false } });

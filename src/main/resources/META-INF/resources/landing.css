@@ -340,6 +340,9 @@ html:has(:is(#auth-panel, #demo-editor)[open]) { overflow: hidden; }
 #auth-panel label { font-size: 14px; margin-top: 0; }
 #auth-panel input { min-height: 46px; }
 #auth-title { font-size: 28px; letter-spacing: -.05em; font-weight: 800; }
+#auth-password-help[hidden] + .auth-legal { display: none; }
+.auth-legal { margin: 0; font-size: 12px; line-height: 1.6; }
+.auth-legal a { color: #154ec5; text-underline-offset: 2px; }
 #auth-submit { min-height: 46px; font-size: 16px; }
 #auth-panel .password-field input { padding-right: 64px; }
 
@@ -419,7 +422,17 @@ footer.landing-bar { border-top: 1px solid #dee7f1; min-height: 120px; }
     .landing-features h3 { font-size: 19px; margin: 3px 0 0; }
     .landing-section p { font-size: 15px; }
     #faq summary { font-size: 16px; }
-    footer.landing-bar { min-height: 94px; }
+    footer.landing-bar { min-height: 94px; flex-wrap: wrap; padding: 20px 0 12px; gap: 10px; }
+    footer.landing-bar nav {
+        position: static;
+        display: flex;
+        transform: none;
+        flex-basis: 100%;
+        order: 1;
+        justify-content: center;
+        gap: 26px;
+    }
+    footer.landing-bar nav a { font-size: 14px; }
 }
 @media (max-width: 620px) {
     .landing-bar { min-height: 72px; }
