@@ -416,49 +416,22 @@ mark { background: #fff1a8; color: inherit; border-radius: 2px; padding: 0; }
     .ticket:hover { translate: 0 -1px; }
 }
 
-main:has(> .auth-panel:not([hidden])) {
-    --auth-artwork: none;
-    --auth-gradient: linear-gradient(112deg, #10275aeb, #194899b8 50%, #376cce48);
-    display: grid;
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-    place-items: center;
-    min-height: calc(100svh - var(--app-bar-height));
-    padding-block: var(--space-8);
-    padding-inline: var(--page-gutter);
-    background-color: #244b85;
-    background-image: var(--auth-gradient), var(--auth-artwork);
-    background-position: center;
-    background-size: cover;
-}
-main:has(> .auth-panel:not([hidden]) :is(#auth-form, #retry-session):not([hidden])) {
-    --auth-artwork: url("auth-workspace.webp");
-}
 .auth-panel {
-    width: 100%;
-    max-width: 442px;
+    width: min(442px, calc(100vw - 32px));
     padding: var(--space-8);
     border: 1px solid var(--border);
     border-radius: 18px;
     background: var(--surface);
     box-shadow: 0 20px 56px #091c4a4d;
 }
-.auth-panel h1 { margin-block-end: var(--space-2); }
+.auth-top { display: flex; justify-content: space-between; align-items: center; }
+.auth-panel h2 { margin: var(--space-4) 0 var(--space-2); }
 .auth-panel > .hint { margin: 0 0 var(--space-5); }
 .auth-panel form { display: grid; gap: var(--space-3); }
 .auth-panel label { margin: var(--space-2) 0 -4px; }
 .auth-panel form .hint { margin: 0; }
 #auth-feedback { font-size: var(--type-body); white-space: pre-line; overflow-wrap: anywhere; }
 #auth-feedback:empty { display: none; }
-#auth-submit { margin-top: var(--space-3); }
-@media (max-width: 800px) {
-    main:has(> .auth-panel:not([hidden])) {
-        --auth-gradient: linear-gradient(180deg, #1d49925c, #122e68b8 60%, #10275aeb);
-        grid-template-columns: minmax(0, 1fr);
-        align-content: start;
-        padding-block-start: clamp(64px, 17svh, 144px);
-        background-position: right center;
-    }
-}
 
 .timesheets-view { margin: 0; }
 .context-bar {
