@@ -5,10 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
     <title>Workboard</title>
+    <meta name="description" content="Organize project tickets, track time, and plan your week with Workboard. Try the interactive board and timesheets without an account.">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=balanced-navigation">
+    <link rel="stylesheet" href="styles.css?v=landing">
     <link rel="stylesheet" href="calendar.css?v=entry-planner">
     <link rel="stylesheet" href="statistics.css?v=type-scale">
+    <link rel="stylesheet" href="landing.css?v=1">
     <script src="icons.js?v=9" defer></script>
     <script src="picker.js?v=context-menus" defer></script>
     <script src="date-picker.js?v=date-years" defer></script>
@@ -19,11 +21,12 @@
     <script src="command-palette.js?v=entity-search" defer></script>
     <script src="statistics.js?v=entity-search" defer></script>
     <script src="project-tickets.js?v=entity-search" defer></script>
-    <script src="app.js?v=workspace-frame" defer></script>
+    <script src="landing.js?v=1" defer></script>
+    <script src="app.js?v=landing" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#board" hidden>Skip to board</a>
-<header id="workspace-header" class="workspace-header">
+<header id="workspace-header" class="workspace-header" hidden>
     <div class="workspace-header-start">
         <button id="open-workspace-drawer" type="button" class="quiet" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="workspace-drawer" aria-expanded="false" title="Open navigation" hidden><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#menu"></use></svg></button>
         <a class="brand" href="./" aria-label="Workboard home"><img src="favicon.svg" alt="" width="34" height="34"><span>Workboard</span></a>
@@ -47,14 +50,147 @@
     </div>
 </header>
 <main>
-    <section id="auth-panel" class="auth-panel" aria-labelledby="auth-title">
-        <h1 id="auth-title">Log in to Workboard</h1>
+    <div id="session-check">
+        <img src="favicon.svg" width="44" height="44" alt="Workboard">
+        <p id="session-message" role="status">Checking your session…</p>
+        <button id="retry-session" type="button" hidden>Try again</button>
+    </div>
+    <div id="landing" hidden>
+        <div class="meadow">
+            <header class="landing-bar">
+                <a class="landing-brand" href="./" aria-label="Workboard home"><img src="favicon.svg" width="36" height="36" alt="">Workboard</a>
+                <nav aria-label="About Workboard">
+                    <a href="#demo">Live demo</a>
+                    <a href="#features">Features</a>
+                    <a href="#faq">FAQ</a>
+                </nav>
+                <div class="landing-actions">
+                    <button id="landing-login" type="button" data-auth="login" aria-haspopup="dialog">Log in</button>
+                    <button class="landing-pill dark-pill" type="button" data-auth="register" aria-haspopup="dialog">Sign up <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#right"></use></svg></button>
+                </div>
+            </header>
+            <div class="landing-intro">
+                <svg class="sky-birds" aria-hidden="true" viewBox="0 0 122 90" fill="currentColor">
+                    <path d="M1 34q11-3 19 5 6-12 21-12-13 4-20 18Q14 36 1 34Z"/>
+                    <path d="M60 4q10-2 16 4 6-8 16-8-10 4-16 13Q69 6 60 4Z"/>
+                    <path d="M78 59q8-2 14 3 6-9 16-8-9 3-15 13-6-6-15-8Z"/>
+                </svg>
+                <svg class="sky-plane" aria-hidden="true" viewBox="0 0 234 154" fill="none">
+                    <path d="M2 146C61 144 128 103 104 82C77 59 59 134 125 108Q154 97 177 60" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="6 8"/>
+                    <g class="paper-plane" stroke="#1b5bdf" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="m148 26 81-21-26 72-21-29-34-22Z" fill="#fff"/>
+                        <path d="m229 5-51 37 1 24 12-10" fill="#8bbfff"/>
+                        <path d="m229 5-39 49-11 12 4-20Z" fill="#4093ff"/>
+                        <path d="m229 5-46 41 20 31Z" fill="#ecf7ff"/>
+                    </g>
+                </svg>
+                <h1>Your work, <em>in focus.</em></h1>
+                <p>Organize your tickets, track your time, and plan your week in one calm workspace.</p>
+                <div class="landing-actions">
+                    <button id="landing-start" class="landing-pill" type="button" data-auth="register" aria-haspopup="dialog">Get started free <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#right"></use></svg></button>
+                    <a class="landing-pill demo-link" href="#demo">
+                        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none"><circle cx="12" cy="12" r="9.5" stroke="currentColor" stroke-width="1.8"/><path d="M10 8v8l6.5-4Z" fill="currentColor" stroke="currentColor" stroke-linejoin="round"/></svg>
+                        Try live demo
+                    </a>
+                </div>
+            </div>
+
+            <section id="demo" aria-label="Interactive Workboard demo" tabindex="-1">
+                <div class="demo-window">
+                    <div class="demo-toolbar">
+                        <span class="demo-brand"><img src="favicon.svg" width="36" height="36" alt="">Workboard</span>
+                        <div class="demo-views" role="group" aria-label="Demo views">
+                            <button type="button" data-preview="board" aria-pressed="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#board"></use></svg> Board</button>
+                            <button type="button" data-preview="timesheets" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#time"></use></svg> Timesheets</button>
+                            <button type="button" data-preview="statistics" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#chart"></use></svg> Statistics</button>
+                        </div>
+                        <button type="button" id="demo-add" aria-haspopup="dialog"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#add"></use></svg> New ticket</button>
+                    </div>
+                    <div id="demo-content"></div>
+                    <div class="demo-foot">
+                        <span><strong>Live demo</strong> <span id="demo-tip">Move a ticket with the arrows or open one to log time.</span></span>
+                        <button type="button" id="demo-reset"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#refresh"></use></svg> Reset demo</button>
+                    </div>
+                    <p class="sr-only" id="demo-feedback" role="status"></p>
+                </div>
+            </section>
+        </div>
+
+        <section id="features" class="landing-section" aria-labelledby="features-title" tabindex="-1">
+            <h2 id="features-title">From first ticket to <em>Friday.</em></h2>
+            <div class="landing-features">
+                <div>
+                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#board"></use></svg>
+                    <h3>See what’s next</h3>
+                    <p>Drag tickets into order, filter by project, and leave a note on anything that’s blocked.</p>
+                </div>
+                <div>
+                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#calendar"></use></svg>
+                    <h3>Give work a time slot</h3>
+                    <p>Pick a time on the calendar, link it to a ticket, and drag the edges to adjust the hours.</p>
+                </div>
+                <div>
+                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#chart"></use></svg>
+                    <h3>Look back at your week</h3>
+                    <p>Compare hours across projects, then copy your timesheet or export it as a CSV.</p>
+                </div>
+            </div>
+        </section>
+
+        <section id="faq" class="landing-section" aria-labelledby="faq-title" tabindex="-1">
+            <h2 id="faq-title">Common questions</h2>
+            <details>
+                <summary>Do I need an account to try Workboard? <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#add"></use></svg></summary>
+                <p>You can explore the <a href="#demo">live demo</a> without signing up. It uses sample tickets and resets when you refresh the page. Create an account to save your own work.</p>
+            </details>
+            <details>
+                <summary>Who can see my projects? <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#add"></use></svg></summary>
+                <p>Each account has its own workspace. Other Workboard users can’t see your projects, tickets, or time entries.</p>
+            </details>
+            <details>
+                <summary>Can I track time without a ticket? <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#add"></use></svg></summary>
+                <p>Yes. Record an activity directly in Timesheets or Calendar. You can link it to a ticket later.</p>
+            </details>
+            <details>
+                <summary>Can I take my timesheets with me? <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#add"></use></svg></summary>
+                <p>Yes. Open Export, choose your dates, projects, and columns, and download a CSV or copy the rows into a spreadsheet.</p>
+            </details>
+        </section>
+        <footer class="landing-bar">
+            <a class="landing-brand" href="./"><img src="favicon.svg" width="36" height="36" alt="">Workboard</a>
+            <div class="landing-actions">
+                <button type="button" data-auth="login" aria-haspopup="dialog">Log in</button>
+                <button class="landing-pill dark-pill" type="button" data-auth="register" aria-haspopup="dialog">Sign up <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#right"></use></svg></button>
+            </div>
+        </footer>
+        <dialog id="demo-editor" aria-labelledby="demo-heading" aria-describedby="demo-note">
+            <form>
+                <h2 id="demo-heading">New ticket</h2>
+                <p id="demo-note">This demo resets when you reload the page.</p>
+                <label for="demo-title">Ticket title</label>
+                <input id="demo-title" maxlength="70" required pattern=".*\S.*" autofocus autocomplete="off">
+                <fieldset id="demo-projects"><legend>Project</legend></fieldset>
+                <fieldset id="demo-status"><legend>Status</legend></fieldset>
+                <label for="demo-minutes">Time logged (minutes)</label>
+                <input id="demo-minutes" type="number" min="0" max="1440" step="1" required>
+                <div class="dialog-actions">
+                    <button type="button" class="secondary" id="demo-cancel">Cancel</button>
+                    <button type="submit">Save ticket</button>
+                </div>
+            </form>
+        </dialog>
+    </div>
+    <dialog id="auth-panel" class="auth-panel" aria-labelledby="auth-title" aria-describedby="auth-description">
+        <div class="auth-top">
+            <img src="favicon.svg" alt="" width="34" height="34">
+            <button type="button" id="auth-close" class="quiet icon-button" aria-label="Close"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#close"></use></svg></button>
+        </div>
+        <h2 id="auth-title">Log in to Workboard</h2>
         <p id="auth-description" class="hint">Access your board, projects, and timesheets.</p>
-        <p id="auth-feedback" role="status" aria-live="polite">Checking your session…</p>
-        <button id="retry-session" type="button" class="secondary" hidden>Try again</button>
-        <form id="auth-form" novalidate hidden>
+        <p id="auth-feedback" role="status" aria-live="polite"></p>
+        <form id="auth-form" novalidate>
             <label for="auth-email">Email</label>
-            <input id="auth-email" name="email" type="email" autocomplete="username" maxlength="254" required>
+            <input id="auth-email" autofocus name="email" type="email" autocomplete="username" maxlength="254" required>
             <label for="auth-password">Password</label>
             <div class="password-field">
                 <input id="auth-password" name="password" type="password" autocomplete="current-password" maxlength="128" required aria-describedby="auth-password-help">
@@ -64,7 +200,7 @@
             <button id="auth-submit" type="submit">Log in</button>
             <button id="auth-switch" type="button" class="quiet">Create an account</button>
         </form>
-    </section>
+    </dialog>
     <div id="workspace" hidden>
     <aside id="workspace-rail" class="workspace-rail">
         <div class="rail-heading">

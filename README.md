@@ -4,7 +4,8 @@ A learning project for a ticket board with TODO, DOING, and DONE columns. The ow
 
 ## Current features
 
-- Sign-in, account creation, and session retry share a blue workspace background with a solid form card.
+- Signed-out visitors can try a sample board, timesheet, and project statistics on the landing page. Add or move a ticket, open it to log minutes, or switch between status columns on a phone. Demo changes stay in memory and disappear on reset or reload. The illustrations and [Manrope font](src/main/resources/META-INF/resources/OFL-Manrope.txt) are served locally.
+- Log in and Sign up open a dialog. Active sessions go straight to the requested workspace view. A failed session check offers a retry, and an expired session clears the workspace and opens the login dialog.
 - Workspace pages and dialogs fade in briefly, and Board tickets lift slightly on hover with a mouse or trackpad. These effects follow the system’s reduced-motion preference.
 - Arrange Board tickets by dragging a card’s grip above or below another card, in the same column or a different one. The ticket menu also offers **Move up** and **Move down** for keyboard and touch use. Workboard saves the order to your account, so it follows you across browsers and devices. An existing order from this browser is imported once if the account has no saved order.
 - Save confirmations appear in a snackbar at the bottom of the workspace. Form errors appear by the controls that need attention.

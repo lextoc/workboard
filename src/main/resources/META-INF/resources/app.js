@@ -86,7 +86,12 @@ let currentAccount = null;
 let sessionGeneration = 0;
 let authMode = 'login';
 let authBusy = false;
+const landing = document.querySelector('#landing');
+const workspaceHeader = document.querySelector('#workspace-header');
+const sessionCheck = document.querySelector('#session-check');
+const sessionMessage = document.querySelector('#session-message');
 const authPanel = document.querySelector('#auth-panel');
+const authClose = document.querySelector('#auth-close');
 const authForm = document.querySelector('#auth-form');
 const authFeedback = document.querySelector('#auth-feedback');
 const authPassword = document.querySelector('#auth-password');
@@ -1716,6 +1721,7 @@ function showAuthMessage(message, error = false) {
 }
 
 function setAuthMode(mode) {
+    authForm.querySelectorAll('[aria-invalid]').forEach(field => field.removeAttribute('aria-invalid'));
     authMode = mode;
     const registering = mode === 'register';
     document.querySelector('#auth-title').textContent = registering ? 'Create your account' : 'Log in to Workboard';
@@ -1738,6 +1744,25 @@ function setPasswordVisibility(visible) {
 }
 
 togglePassword.addEventListener('click', () => setPasswordVisibility(authPassword.type === 'password'));
+
+function openAuth(mode, message = '', error = false) {
+    setAuthMode(mode);
+    showAuthMessage(message, error);
+    authPanel.showModal();
+    document.querySelector('#auth-email').focus();
+}
+
+landing.querySelectorAll('[data-auth]').forEach(button => {
+    button.addEventListener('click', () => openAuth(button.dataset.auth));
+});
+authClose.addEventListener('click', () => authPanel.close());
+authPanel.addEventListener('cancel', event => {
+    if (authBusy) event.preventDefault();
+});
+authPanel.addEventListener('close', () => {
+    authForm.reset();
+    setPasswordVisibility(false);
+});
 
 function showSignedOut(message = '', error = false) {
     hideSnackbar();
@@ -1785,18 +1810,17 @@ function showSignedOut(message = '', error = false) {
     boardNeedsRefresh = false;
     boardCatalogReady = false;
     document.querySelectorAll('.cards').forEach(cards => cards.replaceChildren());
-    authPanel.hidden = false;
-    authForm.hidden = false;
-    retrySession.hidden = true;
-    setAuthMode('login');
-    showAuthMessage(message, error);
-    document.querySelector('#auth-email').focus();
+    workspaceHeader.hidden = true;
+    sessionCheck.hidden = true;
+    const firstVisit = landing.hidden;
+    landing.hidden = false;
+    if (message) openAuth('login', message, error);
+    if (firstVisit) window.initLandingDemo?.();
 }
 
 async function restoreSession() {
     retrySession.hidden = true;
-    authForm.hidden = true;
-    showAuthMessage('Checking your session…');
+    sessionMessage.textContent = 'Checking your session…';
     try {
         const user = await api('/me', {}, 'auth');
         if (!user || typeof user.id !== 'string' || typeof user.email !== 'string') {
@@ -1811,7 +1835,8 @@ async function restoreSession() {
         const words = name.split(/[._+-]+/).filter(Boolean);
         document.querySelector('#account-avatar').textContent =
             (words.length > 1 ? words[0][0] + words[1][0] : name.slice(0, 2)).toUpperCase();
-        authPanel.hidden = true;
+        sessionCheck.hidden = true;
+        workspaceHeader.hidden = false;
         workspace.hidden = false;
         workspaceAccount.hidden = false;
         paletteTrigger.hidden = false;
@@ -1828,7 +1853,7 @@ async function restoreSession() {
         if (error.status === 401) {
             showSignedOut();
         } else {
-            showAuthMessage(error.message, true);
+            sessionMessage.textContent = error.message;
             retrySession.hidden = false;
         }
     }
@@ -1859,6 +1884,7 @@ authForm.addEventListener('submit', async event => {
         return;
     }
     authBusy = true;
+    authClose.disabled = true;
     authForm.setAttribute('aria-busy', 'true');
     authForm.querySelectorAll('input, button').forEach(control => { control.disabled = true; });
     const email = emailField.value;
@@ -1884,6 +1910,7 @@ authForm.addEventListener('submit', async event => {
         authPassword.value = '';
     } finally {
         authBusy = false;
+        authClose.disabled = false;
         authForm.removeAttribute('aria-busy');
         authForm.querySelectorAll('input, button').forEach(control => { control.disabled = false; });
     }

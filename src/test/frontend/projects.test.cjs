@@ -18,7 +18,9 @@ before(async () => {
     server = http.createServer(async (request, response) => {
         const files = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css',
             '/icons.js': 'icons.js', '/icons.svg': 'icons.svg', '/picker.js': 'picker.js', '/date-picker.js': 'date-picker.js', '/timesheets.js': 'timesheets.js', '/timesheet-export.js': 'timesheet-export.js', '/calendar.js': 'calendar.js',
-            '/calendar.css': 'calendar.css', '/statistics.css': 'statistics.css', '/statistics.js': 'statistics.js', '/ticket-links.js': 'ticket-links.js', '/command-palette.js': 'command-palette.js', '/favicon.svg': 'favicon.svg', '/auth-workspace.webp': 'auth-workspace.webp', '/project-tickets.js': 'project-tickets.js' };
+            '/calendar.css': 'calendar.css', '/statistics.css': 'statistics.css', '/statistics.js': 'statistics.js', '/ticket-links.js': 'ticket-links.js', '/command-palette.js': 'command-palette.js', '/favicon.svg': 'favicon.svg', '/project-tickets.js': 'project-tickets.js',
+            '/landing.css': 'landing.css', '/landing.js': 'landing.js', '/meadow.webp': 'meadow.webp', '/meadow-portrait.webp': 'meadow-portrait.webp',
+            '/manrope-latin-wght.woff2': 'manrope-latin-wght.woff2' };
         const file = files[new URL(request.url, 'http://localhost').pathname];
         if (!file) {
             response.writeHead(404).end();
@@ -26,7 +28,7 @@ before(async () => {
         }
         response.setHeader('Content-Type', file.endsWith('.js') ? 'text/javascript'
             : file.endsWith('.css') ? 'text/css' : file.endsWith('.svg') ? 'image/svg+xml'
-                : file.endsWith('.webp') ? 'image/webp' : 'text/html');
+                : file.endsWith('.webp') ? 'image/webp' : file.endsWith('.woff2') ? 'font/woff2' : 'text/html');
         response.end(await fs.readFile(path.join(assets, file)));
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -232,13 +234,14 @@ async function workspace(t, options = {}) {
         }
         return reply({ message: 'Unexpected request' }, 500);
     });
-    await page.goto(origin);
+    await page.goto(origin + (options.hash ?? ''));
     if (state.sessionUnavailable) {
         await expect(page.locator('#retry-session')).toBeVisible();
     } else if (state.authenticated) {
         await expect(page.locator('#feedback')).toHaveText('Tickets refreshed.');
     } else {
-        await expect(page.locator('#auth-form')).toBeVisible();
+        await expect(page.locator('#landing')).toBeVisible();
+        await expect(page.locator('#auth-panel')).toBeHidden();
     }
     t.after(() => assert.deepEqual(errors, []));
     return { page, state };
@@ -1064,18 +1067,89 @@ test('recovers from malformed dropdown preferences and works when storage is blo
 });
 
 
+test('moves, times and resets demo tickets without accessing private resources', async t => {
+    const { page, state } = await workspace(t, { state: { authenticated: false } });
+    await page.locator('#landing .demo-link').click();
+    const demo = page.locator('#demo-content');
+    const card = demo.locator('.demo-card').filter({ hasText: 'Design onboarding flow' });
+    const move = card.getByRole('button', { name: 'Move Design onboarding flow to In progress' });
+    await move.click();
+    await expect(card).toBeVisible();
+    await expect(move).toHaveCount(0);
+
+    const title = 'Review the release notes';
+    await page.locator('#demo-add').click();
+    await page.locator('#demo-title').fill(title);
+    await page.locator('#demo-minutes').fill('75');
+    await page.locator('#demo-editor').getByRole('button', { name: 'Save ticket' }).click();
+    await expect(demo).toContainText(title);
+    await page.locator('[data-preview="timesheets"]').click();
+    await expect(demo).toContainText('1h 15m');
+    await page.locator('[data-preview="statistics"]').click();
+    await expect(demo).toContainText('Time by project');
+    await expect(demo).toContainText('7h logged');
+
+    await page.locator('#demo-reset').click();
+    await expect(page.locator('[data-preview="board"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(move).toBeVisible();
+    await expect(demo).not.toContainText(title);
+    assert.deepEqual(state.requests.map(({ method, resource, id }) => [method, resource, id]), [['GET', 'auth', 'me']]);
+});
+
+test('follows a moved sample ticket on a phone and keeps demo changes out of storage', async t => {
+    const { page, state } = await workspace(t, {
+        context: { viewport: { width: 320, height: 740 }, reducedMotion: 'reduce' },
+        state: { authenticated: false }
+    });
+    const demo = page.locator('#demo');
+    const ticket = demo.getByRole('button', { name: 'Design onboarding flow', exact: true });
+    const progress = demo.locator('.demo-stages').getByRole('button', { name: /In progress/ });
+    await demo.getByRole('button', { name: 'Move Design onboarding flow to In progress' }).click();
+    await expect(progress).toHaveAttribute('aria-pressed', 'true');
+    await expect(ticket).toBeVisible();
+    await demo.locator('.demo-stages').getByRole('button', { name: /To do/ }).click();
+    await expect(ticket).toBeHidden();
+    await page.reload();
+    await expect(ticket).toBeVisible();
+    await expect(progress).toHaveAttribute('aria-pressed', 'false');
+    assert.equal(state.requests.every(request => request.resource === 'auth' && request.id === 'me'), true);
+});
+
+test('dismisses the authentication dialog and restores focus without loading private data', async t => {
+    const { page, state } = await workspace(t, { state: { authenticated: false } });
+    const login = page.locator('#landing-login');
+    const start = page.locator('#landing-start');
+    const dialog = page.locator('#auth-panel');
+    await start.click();
+    await expect(page.getByRole('dialog', { name: 'Create your account' })).toBeVisible();
+    await page.locator('#auth-password').fill('unsaved password');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(start).toBeFocused();
+    await expect(page.locator('#auth-password')).toHaveValue('');
+
+    await login.click();
+    await expect(page.getByRole('dialog', { name: 'Log in to Workboard' })).toBeVisible();
+    await expect(page.locator('#auth-password')).toHaveAttribute('autocomplete', 'current-password');
+    await page.locator('#auth-close').click();
+    await expect(dialog).toBeHidden();
+    await expect(login).toBeFocused();
+    assert.deepEqual(state.requests.map(({ resource, id }) => [resource, id]), [['auth', 'me']]);
+});
+
 test('checks the session before loading private resources and logs in with CSRF headers', async t => {
     const { page, state } = await workspace(t, { state: { authenticated: false } });
     await expect(page.locator('#workspace')).toBeHidden();
     await expect(page.locator('#workspace-rail')).toBeHidden();
     assert.deepEqual(state.requests.map(request => request.resource), ['auth']);
-    const main = page.getByRole('main');
-    await expect(main).toHaveCSS('background-image', /linear-gradient.*auth-workspace\.webp/);
     await page.evaluate(async () => {
         const image = new Image();
-        image.src = 'auth-workspace.webp';
+        image.src = 'meadow.webp';
         await image.decode();
     });
+    await capture(page, 'landing-desktop');
+    await page.locator('#landing-login').click();
+    await expect(page.locator('#auth-email')).toBeFocused();
     await capture(page, 'auth-desktop-login');
     await page.locator('#auth-email').fill('alex@example.com');
     await page.locator('#auth-password').fill('my example password');
@@ -1083,15 +1157,16 @@ test('checks the session before loading private resources and logs in with CSRF 
     await expect(page.locator('#workspace')).toBeVisible();
     await expect(page.locator('#feedback')).toHaveText('Tickets refreshed.');
     await expect(page.locator('#account-email')).toHaveText('alex@example.com');
-    await expect(main).toHaveCSS('background-color', 'rgb(232, 237, 245)');
+    await expect(page.locator('#landing')).toBeHidden();
+    await expect(page.getByRole('main')).toHaveCSS('background-color', 'rgb(232, 237, 245)');
     assert.equal(state.authWrites[0].id, 'login');
     assert.equal(state.authWrites[0].headers.origin, origin);
     assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => /token|session|password/i.test(key))), false);
 });
 
-test('registers then logs in and applies registration password requirements', async t => {
-    const { page, state } = await workspace(t, { state: { authenticated: false } });
-    await page.locator('#auth-switch').click();
+test('registers from the landing page, applies password requirements and opens the requested view after login', async t => {
+    const { page, state } = await workspace(t, { state: { authenticated: false }, hash: '#projects' });
+    await page.locator('#landing-start').click();
     await expect(page.locator('#auth-title')).toHaveText('Create your account');
     await expect(page.locator('#auth-password')).toHaveAttribute('autocomplete', 'new-password');
     await page.locator('#auth-email').fill('new@example.com');
@@ -1100,12 +1175,14 @@ test('registers then logs in and applies registration password requirements', as
     assert.equal(state.authWrites.length, 0);
     await page.locator('#auth-password').fill('my new example password');
     await page.locator('#auth-submit').click();
-    await expect(page.locator('#workspace')).toBeVisible();
+    await expect(page.locator('#projects-view')).toBeVisible();
+    await expect(page).toHaveURL(/#projects$/);
     assert.deepEqual(state.authWrites.map(write => write.id), ['register', 'login']);
 });
 
 test('keeps failed login and duplicate registration on the authentication form', async t => {
     const { page, state } = await workspace(t, { state: { authenticated: false, loginFailure: 'Invalid email or password.' } });
+    await page.locator('#landing-login').click();
     await page.locator('#auth-email').fill('alex@example.com');
     await page.locator('#auth-password').fill('incorrect password');
     await page.locator('#auth-submit').click();
@@ -1123,7 +1200,7 @@ test('keeps failed login and duplicate registration on the authentication form',
 
 test('does not repeat registration when the subsequent login fails', async t => {
     const { page, state } = await workspace(t, { state: { authenticated: false, loginFailure: 'Login temporarily unavailable.' } });
-    await page.locator('#auth-switch').click();
+    await page.locator('#landing-start').click();
     await page.locator('#auth-email').fill('new@example.com');
     await page.locator('#auth-password').fill('my example password');
     await page.locator('#auth-submit').click();
@@ -1171,7 +1248,8 @@ test('logs out and preserves the board when logout fails', async t => {
     await expect(page.locator('#logout')).toBeEnabled();
     state.logoutFailure = false;
     await page.locator('#logout').click();
-    await expect(page.locator('#auth-form')).toBeVisible();
+    await expect(page.locator('#landing')).toBeVisible();
+    await expect(page.locator('#auth-panel')).toBeHidden();
     await expect(page.locator('#workspace')).toBeHidden();
     assert.equal(state.authenticated, false);
     assert.equal(state.authWrites.at(-1).id, 'logout');
@@ -1206,7 +1284,9 @@ test('authentication forms fit a narrow screen and ignore board keyboard shortcu
         context: { viewport: { width: 320, height: 740 } },
         state: { authenticated: false }
     });
-    await page.locator('#auth-email').focus();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    await capture(page, 'landing-mobile');
+    await page.locator('#landing-login').click();
     await page.keyboard.press('Control+k');
     await page.keyboard.press('Meta+k');
     await expect(page.locator('#auth-email')).toBeFocused();
@@ -1217,7 +1297,7 @@ test('authentication forms fit a narrow screen and ignore board keyboard shortcu
     await expect(page.locator('#auth-password')).toHaveAttribute('type', 'password');
     await capture(page, 'auth-mobile-login');
     await page.locator('#auth-switch').click();
-    await expect(page.getByRole('main')).toHaveCSS('background-image', /linear-gradient.*auth-workspace\.webp/);
+    await expect(page.getByRole('dialog', { name: 'Create your account' })).toBeInViewport();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     await capture(page, 'auth-mobile-register');
 });
@@ -2258,10 +2338,10 @@ test('keeps every Timesheets day and entry readable in a year-long range', async
     assert.equal(await page.evaluate(() => window.scrollY), 0);
 });
 
-test('uses the shared five-size type scale across Workboard', async t => {
+test('uses the shared five-size type scale in the workspace and sign-in dialog', async t => {
     const sizes = ['12px', '14px', '16px', '22px', '28px'];
     const renderedSizes = page => page.evaluate(() => [...new Set(
-        [...document.querySelectorAll('body *')].filter(node => {
+        [...document.querySelectorAll('body *:not(#landing, #landing *)')].filter(node => {
             const box = node.getBoundingClientRect();
             if (box.width <= 1 || box.height <= 1 || getComputedStyle(node).visibility !== 'visible') return false;
             return node.matches('input, textarea') || [...node.childNodes]
@@ -2273,6 +2353,8 @@ test('uses the shared five-size type scale across Workboard', async t => {
         assert.deepEqual(unexpected, [], screen);
     };
     const { page: login } = await workspace(t, { state: { authenticated: false } });
+    await login.locator('#landing-login').click();
+    await expect(login.locator('#auth-form')).toBeVisible();
     await assertScale(login, 'Sign in');
 
     const { page } = await workspace(t);
