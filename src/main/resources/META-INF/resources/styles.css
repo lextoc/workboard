@@ -1891,6 +1891,8 @@ button.project-directory-item[aria-pressed=true] { background: #e8efff; color: v
     margin-inline-start: auto;
     background: #fff;
 }
+.account-legal { display: flex; justify-content: space-between; gap: 8px; padding: 0 8px; }
+.account-legal a { padding-block: 9px; color: var(--accent); font-size: var(--type-small); text-underline-offset: 3px; }
 #account-menu #logout { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: var(--space-2); color: var(--danger); text-align: left; }
 #account-menu #logout:hover { color: var(--danger); background: #fff1ef; }
 #account-menu :focus-visible { outline-color: var(--focus); }

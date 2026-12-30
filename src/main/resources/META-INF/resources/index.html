@@ -7,10 +7,10 @@
     <title>Workboard</title>
     <meta name="description" content="Organize project tickets, track time, and plan your week with Workboard. Try the interactive board and timesheets without an account.">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=landing">
+    <link rel="stylesheet" href="styles.css?v=legal">
     <link rel="stylesheet" href="calendar.css?v=entry-planner">
     <link rel="stylesheet" href="statistics.css?v=type-scale">
-    <link rel="stylesheet" href="landing.css?v=1">
+    <link rel="stylesheet" href="landing.css?v=legal">
     <script src="icons.js?v=9" defer></script>
     <script src="picker.js?v=context-menus" defer></script>
     <script src="date-picker.js?v=date-years" defer></script>
@@ -45,6 +45,11 @@
             <button id="workspace-theme-toggle" type="button" class="quiet" aria-pressed="false">
                 Dark navigation <span class="workspace-theme-switch" aria-hidden="true"></span>
             </button>
+            <nav class="account-legal" aria-label="Legal pages (opens in new tabs)">
+                <a href="privacy.html" target="_blank" rel="noopener">Privacy</a>
+                <a href="terms.html" target="_blank" rel="noopener">Terms</a>
+                <a href="cookies.html" target="_blank" rel="noopener">Cookies</a>
+            </nav>
             <button id="logout" type="button" class="quiet" autofocus><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#logout"></use></svg> Log out</button>
         </div>
     </div>
@@ -158,6 +163,11 @@
         </section>
         <footer class="landing-bar">
             <a class="landing-brand" href="./"><img src="favicon.svg" width="36" height="36" alt="">Workboard</a>
+            <nav aria-label="Legal pages">
+                <a href="privacy.html">Privacy</a>
+                <a href="terms.html">Terms</a>
+                <a href="cookies.html">Cookies</a>
+            </nav>
             <div class="landing-actions">
                 <button type="button" data-auth="login" aria-haspopup="dialog">Log in</button>
                 <button class="landing-pill dark-pill" type="button" data-auth="register" aria-haspopup="dialog">Sign up <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#right"></use></svg></button>
@@ -197,6 +207,7 @@
                 <button id="toggle-password" class="quiet" type="button" aria-controls="auth-password" aria-label="Show password" aria-pressed="false">Show</button>
             </div>
             <p id="auth-password-help" class="hint" hidden>Use 15–128 characters. Email verification is not required.</p>
+            <p class="auth-legal">By creating an account, you agree to the <a href="terms.html" target="_blank" rel="noopener">terms of use</a>. See the <a href="privacy.html" target="_blank" rel="noopener">privacy notice</a> and <a href="cookies.html" target="_blank" rel="noopener">cookie policy</a>.</p>
             <button id="auth-submit" type="submit">Log in</button>
             <button id="auth-switch" type="button" class="quiet">Create an account</button>
         </form>
