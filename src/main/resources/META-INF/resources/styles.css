@@ -1893,9 +1893,15 @@ button.project-directory-item[aria-pressed=true] { background: #e8efff; color: v
 }
 .account-legal { display: flex; justify-content: space-between; gap: 8px; padding: 0 8px; }
 .account-legal a { padding-block: 9px; color: var(--accent); font-size: var(--type-small); text-underline-offset: 3px; }
-#account-menu #logout { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: var(--space-2); color: var(--danger); text-align: left; }
-#account-menu #logout:hover { color: var(--danger); background: #fff1ef; }
+#account-menu :is(#logout, #delete-account) { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: var(--space-2); text-align: left; }
+#account-menu #logout { color: var(--text); }
 #account-menu :focus-visible { outline-color: var(--focus); }
+#delete-account-dialog h2 { margin: 0 0 var(--space-3); }
+#delete-account-dialog p { margin: var(--space-2) 0 0; }
+#delete-account-description strong { color: var(--text); }
+#delete-account-feedback:empty { display: none; }
+#delete-account-feedback.error { color: var(--danger); }
+#delete-account-dialog .dialog-actions { flex-wrap: wrap; }
 @media (max-width: 800px) {
     .projects-layout {
         display: block;
