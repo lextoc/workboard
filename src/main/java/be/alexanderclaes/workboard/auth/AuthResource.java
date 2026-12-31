@@ -78,6 +78,16 @@ public class AuthResource {
         return Response.noContent().build();
     }
 
+    @DELETE
+    @Path("/me")
+    @Authenticated
+    public Response deleteAccount() {
+        auth.deleteAccount(currentUser.id());
+        cookies.clear(context);
+
+        return Response.noContent().build();
+    }
+
     private boolean isUniqueViolation(Throwable exception) {
         for (Throwable cause = exception;
              cause != null;

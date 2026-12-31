@@ -7,7 +7,7 @@
     <title>Workboard</title>
     <meta name="description" content="Organize project tickets, track time, and plan your week with Workboard. Try the interactive board and timesheets without an account.">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=legal">
+    <link rel="stylesheet" href="styles.css?v=delete-account">
     <link rel="stylesheet" href="calendar.css?v=entry-planner">
     <link rel="stylesheet" href="statistics.css?v=type-scale">
     <link rel="stylesheet" href="landing.css?v=legal">
@@ -22,7 +22,7 @@
     <script src="statistics.js?v=entity-search" defer></script>
     <script src="project-tickets.js?v=entity-search" defer></script>
     <script src="landing.js?v=1" defer></script>
-    <script src="app.js?v=landing" defer></script>
+    <script src="app.js?v=delete-account" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#board" hidden>Skip to board</a>
@@ -51,6 +51,7 @@
                 <a href="cookies.html" target="_blank" rel="noopener">Cookies</a>
             </nav>
             <button id="logout" type="button" class="quiet" autofocus><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#logout"></use></svg> Log out</button>
+            <button id="delete-account" type="button" class="quiet danger" aria-haspopup="dialog"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=9#trash"></use></svg> Delete account</button>
         </div>
     </div>
 </header>
@@ -637,6 +638,18 @@
         <p id="command-palette-feedback" class="time-feedback" role="status"></p>
     </div>
     <div class="palette-footer" aria-hidden="true"><span><kbd>↑</kbd> <kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Open</span><span><kbd>Esc</kbd> Close</span></div>
+</dialog>
+<dialog id="delete-account-dialog" aria-labelledby="delete-account-title" aria-describedby="delete-account-description">
+    <h2 id="delete-account-title">Delete account?</h2>
+    <div id="delete-account-description">
+        <p>This will permanently delete the account for <strong id="delete-account-email"></strong> and all its projects, tickets and time entries.</p>
+        <p>You’ll be signed out on every device. This can’t be undone.</p>
+    </div>
+    <p id="delete-account-feedback" role="status"></p>
+    <div class="dialog-actions">
+        <button id="cancel-delete-account" type="button" class="secondary" autofocus>Cancel</button>
+        <button id="confirm-delete-account" type="button" class="destructive">Delete account</button>
+    </div>
 </dialog>
 <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
     <h2 id="delete-title">Delete ticket?</h2>

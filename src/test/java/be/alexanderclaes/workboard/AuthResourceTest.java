@@ -3,6 +3,10 @@ package be.alexanderclaes.workboard;
 import be.alexanderclaes.workboard.auth.AppUser;
 import be.alexanderclaes.workboard.auth.PasswordHasher;
 import be.alexanderclaes.workboard.auth.SessionTokens;
+import be.alexanderclaes.workboard.auth.UserSession;
+import be.alexanderclaes.workboard.project.Project;
+import be.alexanderclaes.workboard.ticket.Ticket;
+import be.alexanderclaes.workboard.timesheet.TimeEntry;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.ContentType;
@@ -44,18 +48,29 @@ class AuthResourceTest {
     @AfterEach
     void cleanUp() {
         clock.set(null);
+
         QuarkusTransaction.requiringNew().run(() -> {
             List<AppUser> users = entityManager.createQuery(
-                    "SELECT u FROM AppUser u WHERE u.email LIKE :prefix", AppUser.class)
-                    .setParameter("prefix", prefix + "%").getResultList();
+                            "SELECT u FROM AppUser u WHERE u.email LIKE :prefix",
+                            AppUser.class)
+                    .setParameter("prefix", prefix + "%")
+                    .getResultList();
+
             for (AppUser user : users) {
                 UUID id = user.getId();
+
+                entityManager.createQuery("DELETE FROM TimeEntry e WHERE e.owner.id = :id")
+                        .setParameter("id", id).executeUpdate();
+
                 entityManager.createQuery("DELETE FROM Ticket t WHERE t.owner.id = :id")
                         .setParameter("id", id).executeUpdate();
+
                 entityManager.createQuery("DELETE FROM Project p WHERE p.owner.id = :id")
                         .setParameter("id", id).executeUpdate();
+
                 entityManager.createQuery("DELETE FROM UserSession s WHERE s.user.id = :id")
                         .setParameter("id", id).executeUpdate();
+
                 entityManager.remove(user);
             }
         });
@@ -161,6 +176,107 @@ class AuthResourceTest {
     }
 
     @Test
+    void deleteAccountRemovesUserAndRevokesAllSessions() {
+        String owner = email("owner");
+        String other = email("other");
+
+        register(owner);
+        register(other);
+
+        String first = login(owner).cookie("workboard-session");
+        String second = login(owner).cookie("workboard-session");
+        String otherSession = login(other).cookie("workboard-session");
+
+        Response response = withSession(first).delete("/api/auth/me");
+
+        response.then().statusCode(204);
+
+        assertTrue(response.header("Set-Cookie")
+                .toLowerCase().contains("max-age=0"));
+
+        withSession(first).get("/api/auth/me")
+                .then().statusCode(401);
+
+        withSession(second).get("/api/auth/me")
+                .then().statusCode(401);
+
+        withSession(otherSession).get("/api/auth/me")
+                .then().statusCode(200)
+                .body("email", equalTo(other));
+
+        request().body(credentials(owner))
+                .post("/api/auth/login")
+                .then().statusCode(401);
+
+        register(owner);
+    }
+
+    @Test
+    void rejectsAnonymousAccountDeletion() {
+        request().delete("/api/auth/me")
+                .then().statusCode(401);
+    }
+
+    @Test
+    void deleteAccountRemovesAllOwnedData() {
+        String email = email("delete-data");
+
+        register(email);
+
+        Response loginResponse = login(email);
+        String token = loginResponse.cookie("workboard-session");
+        UUID userId = UUID.fromString(loginResponse.jsonPath().getString("id"));
+        WorkspaceIds data = createWorkspaceData(token);
+
+        withSession(token)
+                .delete("/api/auth/me")
+                .then()
+                .statusCode(204);
+
+        QuarkusTransaction.requiringNew().run(() -> {
+            assertNull(entityManager.find(AppUser.class, userId));
+            assertNull(entityManager.find(Project.class, UUID.fromString(data.projectId())));
+            assertNull(entityManager.find(Ticket.class, UUID.fromString(data.ticketId())));
+            assertNull(entityManager.find(TimeEntry.class, UUID.fromString(data.timeEntryId())));
+            assertNull(entityManager.find(UserSession.class, tokens.hash(token)));
+        });
+    }
+
+    @Test
+    void deleteAccountPreservesOtherUsersData() {
+        String owner = email("owner");
+        String other = email("other");
+        register(owner);
+        register(other);
+
+        String ownerToken = login(owner).cookie("workboard-session");
+        String otherToken = login(other).cookie("workboard-session");
+        createWorkspaceData(ownerToken);
+        WorkspaceIds otherData = createWorkspaceData(otherToken);
+
+        withSession(ownerToken).delete("/api/auth/me").then().statusCode(204);
+        withSession(ownerToken).get("/api/auth/me").then().statusCode(401);
+
+        withSession(otherToken).body(Map.of()).post("/api/projects/search")
+                .then().statusCode(200)
+                .body("items.size()", equalTo(1))
+                .body("items[0].id", equalTo(otherData.projectId()));
+
+        withSession(otherToken).body(Map.of()).post("/api/tickets/search")
+                .then().statusCode(200)
+                .body("items.size()", equalTo(1))
+                .body("items[0].id", equalTo(otherData.ticketId()))
+                .body("items[0].projectId", equalTo(otherData.projectId()));
+
+        withSession(otherToken).body(Map.of()).post("/api/time-entries/search")
+                .then().statusCode(200)
+                .body("items.size()", equalTo(1))
+                .body("items[0].id", equalTo(otherData.timeEntryId()))
+                .body("items[0].projectId", equalTo(otherData.projectId()))
+                .body("items[0].ticketId", equalTo(otherData.ticketId()));
+    }
+
+    @Test
     void rejectsUnknownAndMalformedTokensButAllowsFreshLogin() {
         for (String token : List.of("invalid", tokens.generate())) {
             withSession(token).get("/api/auth/me").then().statusCode(401);
@@ -239,6 +355,29 @@ class AuthResourceTest {
                 request().body(credentials(email)).post("/api/auth/register").statusCode());
         List<Integer> statuses = List.of(first.join(), second.join()).stream().sorted().toList();
         assertEquals(List.of(201, 409), statuses);
+    }
+
+    private record WorkspaceIds(String projectId, String ticketId, String timeEntryId) {}
+
+    private WorkspaceIds createWorkspaceData(String token) {
+        String projectId = withSession(token).body(Map.of("name", "Test project"))
+                .post("/api/projects").then().statusCode(201).extract().path("id");
+
+        String ticketId = withSession(token).body(Map.of(
+                "title", "Test ticket",
+                "status", "TODO",
+                "projectId", projectId
+        )).post("/api/tickets").then().statusCode(201).extract().path("id");
+
+        String timeEntryId = withSession(token).body(Map.of(
+                "projectId", projectId,
+                "ticketId", ticketId,
+                "activityTitle", "Worked on test ticket",
+                "startTime", "2026-09-15T07:00:00Z",
+                "endTime", "2026-09-15T08:30:00Z"
+        )).post("/api/time-entries").then().statusCode(201).extract().path("id");
+
+        return new WorkspaceIds(projectId, ticketId, timeEntryId);
     }
 
     private String email(String label) {

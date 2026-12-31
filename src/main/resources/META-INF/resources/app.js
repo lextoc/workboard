@@ -105,6 +105,12 @@ const workspaceDrawer = document.querySelector('#workspace-drawer');
 const openDrawer = document.querySelector('#open-workspace-drawer');
 const closeDrawer = document.querySelector('#close-workspace-drawer');
 const logoutButton = document.querySelector('#logout');
+const deleteAccountButton = document.querySelector('#delete-account');
+const deleteAccountDialog = document.querySelector('#delete-account-dialog');
+const deleteAccountEmail = document.querySelector('#delete-account-email');
+const deleteAccountFeedback = document.querySelector('#delete-account-feedback');
+const cancelDeleteAccount = document.querySelector('#cancel-delete-account');
+const confirmDeleteAccount = document.querySelector('#confirm-delete-account');
 const workspaceAccount = document.querySelector('#workspace-account');
 const accountTrigger = document.querySelector('#account-trigger');
 const accountMenu = document.querySelector('#account-menu');
@@ -342,6 +348,7 @@ function cardFor(id) {
 function updateRefresh() {
     const busy = refreshing || pendingTickets.size > 0 || pendingCreates > 0 || pendingProject || timesheets.busy || projectTickets.busy;
     logoutButton.disabled = busy || editingTickets.size > 0 || authBusy;
+    deleteAccountButton.disabled = logoutButton.disabled;
     refreshButton.disabled = busy;
     projectFilter.disabled = busy || editingTickets.size > 0;
     ticketSearch.disabled = busy || editingTickets.size > 0;
@@ -1970,7 +1977,7 @@ workspaceThemeToggle.addEventListener('click', () => {
 });
 
 function positionAccountMenu() {
-    if (accountMenu.matches(':popover-open')) positionPickerPanel(accountTrigger, accountMenu, { minWidth: 250, maxHeight: 220 });
+    if (accountMenu.matches(':popover-open')) positionPickerPanel(accountTrigger, accountMenu, { minWidth: 250, maxHeight: 320 });
 }
 
 accountTrigger.addEventListener('click', () => {
@@ -2015,6 +2022,77 @@ logoutButton.addEventListener('click', async () => {
         authBusy = false;
         updateRefresh();
         if (accountMenu.matches(':popover-open')) logoutButton.focus();
+    }
+});
+
+function clearAccountPreferences(id) {
+    try {
+        localStorage.removeItem(`workboard.dropdowns.v1.${id}`);
+        localStorage.removeItem(`workboard.timesheets.view.v1.${id}`);
+        localStorage.removeItem(`workboard.timesheets.export.v1.${id}`);
+        for (const key of Object.keys(localStorage)) {
+            if (key.startsWith(`workboard.ticket-url.v1.${id}.`)) localStorage.removeItem(key);
+        }
+    } catch {}
+}
+
+deleteAccountButton.addEventListener('click', () => {
+    if (!currentAccount || deleteAccountButton.disabled) return;
+    accountMenu.hidePopover();
+    accountTrigger.focus({ preventScroll: true });
+    deleteAccountEmail.textContent = currentAccount.email;
+    deleteAccountFeedback.textContent = '';
+    deleteAccountDialog.showModal();
+});
+
+cancelDeleteAccount.addEventListener('click', () => deleteAccountDialog.close());
+deleteAccountDialog.addEventListener('cancel', event => {
+    if (authBusy) event.preventDefault();
+});
+deleteAccountDialog.addEventListener('close', () => {
+    deleteAccountEmail.textContent = '';
+    deleteAccountFeedback.textContent = '';
+});
+
+confirmDeleteAccount.addEventListener('click', async () => {
+    if (!currentAccount || !deleteAccountDialog.open || authBusy) return;
+    const account = currentAccount;
+    authBusy = true;
+    cancelDeleteAccount.disabled = confirmDeleteAccount.disabled = true;
+    deleteAccountFeedback.classList.remove('error');
+    deleteAccountFeedback.textContent = 'Deleting account…';
+    updateRefresh();
+    try {
+        // Another tab can change the session cookie while the dialog is open.
+        const session = await api('/me', {}, 'auth');
+        if (account !== currentAccount) return;
+        if (session?.id !== account.id) {
+            showSignedOut();
+            landing.hidden = true;
+            sessionCheck.hidden = false;
+            sessionMessage.textContent = 'The signed-in account changed. Nothing was deleted.';
+            retrySession.hidden = false;
+            retrySession.focus();
+            return;
+        }
+        await api('/me', { method: 'DELETE' }, 'auth');
+        clearAccountPreferences(account.id);
+        if (account !== currentAccount) return;
+        showSignedOut();
+        showSnackbar('Your account has been deleted.');
+    } catch (error) {
+        if (account !== currentAccount) return;
+        if (error.status === 401) {
+            showSignedOut('Your session has ended. Log in to continue.');
+        } else {
+            deleteAccountFeedback.classList.add('error');
+            deleteAccountFeedback.textContent = `Could not confirm account deletion. ${error.message}`;
+        }
+    } finally {
+        authBusy = false;
+        cancelDeleteAccount.disabled = confirmDeleteAccount.disabled = false;
+        updateRefresh();
+        if (deleteAccountDialog.open) cancelDeleteAccount.focus();
     }
 });
 

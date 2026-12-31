@@ -125,6 +125,45 @@ public class AuthService {
                 .executeUpdate();
     }
 
+    @Transactional
+    public void deleteAccount(UUID userId) {
+        AppUser user = entityManager.find(AppUser.class, userId);
+
+        if (user == null) {
+            throw failure(401, "Authentication required.");
+        }
+
+        entityManager.createQuery("""
+                DELETE FROM TimeEntry e
+                WHERE e.owner.id = :userId
+                """)
+                .setParameter("userId", userId)
+                .executeUpdate();
+
+        entityManager.createQuery("""
+                DELETE FROM Ticket t
+                where t.owner.id = :userId
+                """)
+                .setParameter("userId", userId)
+                .executeUpdate();
+
+        entityManager.createQuery("""
+                DELETE FROM Project p
+                WHERE p.owner.id = :userId
+                """)
+                .setParameter("userId", userId)
+                .executeUpdate();
+
+        entityManager.createQuery("""
+                DELETE FROM UserSession s
+                WHERE s.user.id = :userId
+                """)
+                .setParameter("userId", userId)
+                .executeUpdate();
+
+        entityManager.remove(user);
+    }
+
     private AppUser findByEmail(String email) {
         return entityManager.createQuery("""
                 SELECT u FROM AppUser u

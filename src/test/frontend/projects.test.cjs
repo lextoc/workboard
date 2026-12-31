@@ -107,7 +107,13 @@ async function workspace(t, options = {}) {
             }
             if (id === 'me') {
                 if (state.sessionUnavailable) return reply({ message: 'Session service unavailable.' }, 503);
-                return state.authenticated ? reply(state.user) : reply({ message: 'Authentication required.' }, 401);
+                if (!state.authenticated) return reply({ message: 'Authentication required.' }, 401);
+                if (method === 'DELETE') {
+                    if (state.deleteAccountFailure) return reply({ message: 'Deletion unavailable.' }, 503);
+                    state.authenticated = false;
+                    return route.fulfill({ status: 204 });
+                }
+                return reply(state.user);
             }
             if (id === 'register') {
                 if (state.registrationFailure) return reply({ message: state.registrationFailure }, 409);
@@ -1297,6 +1303,89 @@ test('logs out and preserves the board when logout fails', async t => {
     await expect(page.locator('#workspace')).toBeHidden();
     assert.equal(state.authenticated, false);
     assert.equal(state.authWrites.at(-1).id, 'logout');
+});
+
+test('account deletion requires confirmation and supports cancellation on a phone', async t => {
+    const { page, state } = await workspace(t, { context: { viewport: { width: 320, height: 640 } } });
+    const account = page.getByRole('button', { name: 'Account menu' });
+    const dialog = page.getByRole('dialog', { name: 'Delete account?' });
+    for (const key of ['Enter', 'Escape']) {
+        await account.click();
+        await page.locator('#delete-account').click();
+        await expect(dialog).toContainText(state.user.email);
+        await expect(dialog).toContainText('projects, tickets and time entries');
+        await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+        await expect(dialog.getByRole('button', { name: 'Delete account' })).toBeInViewport({ ratio: 1 });
+        await capture(page, 'workboard-delete-account-phone');
+        await page.keyboard.press(key);
+        await expect(dialog).toBeHidden();
+        await expect(account).toBeFocused();
+    }
+    assert.deepEqual(state.authWrites, []);
+    await expect(page.locator('#workspace')).toBeVisible();
+});
+
+test('account deletion allows retry and clears only the deleted account after success', async t => {
+    const { page, state } = await workspace(t, { state: { deleteAccountFailure: true } });
+    await page.evaluate(() => {
+        localStorage.setItem('workboard.ticket-url.v1.user-1.project', 'https://example.com/');
+        localStorage.setItem('workboard.ticket-url.v1.user-10.project', 'https://other.example.com/');
+    });
+    await page.locator('#account-trigger').click();
+    await page.locator('#delete-account').click();
+    await capture(page, 'workboard-delete-account');
+    const confirm = page.locator('#confirm-delete-account');
+    await confirm.click();
+    await expect(page.locator('#delete-account-feedback')).toContainText('Deletion unavailable.');
+    await expect(page.locator('#cancel-delete-account')).toBeFocused();
+    await expect(page.locator('#workspace')).toBeVisible();
+    assert.equal(await page.evaluate(() => localStorage.getItem('workboard.ticket-url.v1.user-1.project')), 'https://example.com/');
+    state.deleteAccountFailure = false;
+    await confirm.click();
+    await expect(page.locator('#landing')).toBeVisible();
+    await expect(page.locator('#workspace')).toBeHidden();
+    await expect(page.locator('#delete-account-dialog')).toBeHidden();
+    await expect(page.locator('#save-snackbar')).toHaveText('Your account has been deleted.');
+    assert.equal(await page.evaluate(() => localStorage.getItem('workboard.ticket-url.v1.user-1.project')), null);
+    assert.equal(await page.evaluate(() => localStorage.getItem('workboard.ticket-url.v1.user-10.project')), 'https://other.example.com/');
+    assert.deepEqual(state.authWrites.map(write => [write.method, write.id]), [['DELETE', 'me'], ['DELETE', 'me']]);
+});
+
+test('account deletion stops if the session changed during confirmation', async t => {
+    const { page, state } = await workspace(t);
+    await page.locator('#account-trigger').click();
+    await page.locator('#delete-account').click();
+    state.user = { id: 'user-2', email: 'other@example.com' };
+    await page.locator('#confirm-delete-account').click();
+    await expect(page.locator('#session-message')).toContainText('Nothing was deleted.');
+    await expect(page.locator('#workspace')).toBeHidden();
+    await page.locator('#retry-session').click();
+    await expect(page.locator('#account-email')).toHaveText(state.user.email);
+    assert.deepEqual(state.authWrites, []);
+});
+
+test('account deletion prevents repeat submissions and handles expiry during the request', async t => {
+    const { page, state } = await workspace(t);
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    await page.route('**/api/auth/me', async route => {
+        if (route.request().method() === 'DELETE') {
+            await pending;
+            state.authenticated = false;
+        }
+        await route.fallback();
+    });
+    await page.locator('#account-trigger').click();
+    await page.locator('#delete-account').click();
+    await page.locator('#confirm-delete-account').click();
+    await expect(page.locator('#confirm-delete-account')).toBeDisabled();
+    await expect(page.locator('#cancel-delete-account')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#delete-account-dialog')).toBeVisible();
+    finish();
+    await expect(page.locator('#auth-feedback')).toContainText('Your session has ended.');
+    await expect(page.locator('#workspace')).toBeHidden();
+    assert.equal(state.authWrites.length, 1);
 });
 
 test('retries session restoration without exposing the board on server failure', async t => {
