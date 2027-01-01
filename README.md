@@ -39,7 +39,7 @@ A learning project for a ticket board with TODO, DOING, and DONE columns. The ow
 - Submit new tickets with Create ticket or Ctrl/⌘ + Enter. The actions panel contains a shortened UUID reference; the full identifier is retained in API requests and available in the reference tooltip.
 - Submit blocking requests, record or edit a blocking reason, and unblock tickets.
 - Use Refresh board beside the Board heading to load the current server state.
-- Workboard uses a light workspace regardless of system appearance. Switch on Dark navigation in the account menu for the navy header and navigation.
+- With **Dark navigation** enabled, the header and desktop sidebar share a continuous geometric background around the light content panels.
 - Persist tickets through a JSON REST API, with UUID identifiers.
 - Show project names on ticket cards and filter the board by all projects, a specific project, or unassigned tickets. Column counts reflect the current filter.
 - Search titles, external ticket numbers, project names, blocking reasons, and ticket IDs with case-insensitive, multiword matching. Every word must appear somewhere on the ticket. Literal punctuation is supported. Matches are highlighted safely as text. Press `/` outside text fields to focus Board search, Enter to focus the first result, and Escape to clear the query.
@@ -184,6 +184,27 @@ A separate check on PostgreSQL 14.24 paused the first insert for a new external 
 
 On the packaged app with PostgreSQL 14.24, two concurrent edits using the same version returned 200 and 409. The winning edit remained stored. Deleting with the stale version returned 409, and deleting with the new version returned 204.
 
+## Live timer API
+
+Use **Start timer** in the signed-in header to track a project activity, or select the play button on an assigned Board card to link the timer to that ticket. Choose an activity and optional notes. The header shows elapsed time across workspace pages and restores the running timer after reload. Open it to **Stop and save** a time entry or **Discard** after confirmation. The timer continues when the browser closes.
+
+In **Start timer**, choose a project and search its optional **Ticket** field by title or external number, including older Done tickets. Select a result to fill an empty activity, then edit it as needed. Changing projects clears the ticket. **Remove** unlinks the ticket while keeping a custom activity.
+
+Each account can run one timer. Tabs in the same browser notify one another when the timer changes. Workboard also checks the server when the tab regains focus or becomes visible and on workspace refresh. Changes on another device may take until the next check to appear.
+
+| Request | Result |
+|---|---|
+| `POST /api/timers` | Starts a timer and returns 201. A second start returns 409. |
+| `GET /api/timers/current` | Returns 200 with the timer or 204 when idle. |
+| `POST /api/timers/{id}/stop` | Saves a time entry and removes the timer in one transaction. Returns 200 with the entry, or 409 if no positive interval has elapsed. |
+| `DELETE /api/timers/{id}` | Discards the timer without logging time and returns 204. |
+
+Start requires a `projectId` and a nonblank `activityTitle` of up to 200 characters. Optional fields are `ticketId` (in the same project) and `description` (up to 10,000 characters). Invalid fields return 400. Missing or inaccessible resources return 404, including a timer that has already been stopped or discarded.
+
+Start and current return the activity fields plus `id`, `startedAt` and `serverTime`. Subtract `startedAt` from `serverTime` for the elapsed time at response creation, then advance the display with a local monotonic clock. The backend sets both ends of the saved interval. Running timers do not contribute to time totals.
+
+An active timer prevents deleting its project or moving its ticket to another project (409). Board and bulk deletion confirmations warn when a selected ticket has a running timer. Deleting that ticket leaves the timer running with its activity and project. Stopping it saves an entry without a ticket. Account deletion removes the timer.
+
 ## Build and test
 
 ```sh
@@ -191,7 +212,9 @@ On the packaged app with PostgreSQL 14.24, two concurrent edits using the same v
 ./mvnw --batch-mode verify -DargLine=
 ```
 
-The Java test sources contain 80 `@Test` methods. All 15 authentication and security tests in `AuthResourceTest` passed locally on Java 21 with the H2 test database.
+On a disposable PostgreSQL 16.4 database, Flyway applied V1 through V8 to an empty schema and all seven timer tests passed with schema validation enabled.
+
+All 87 Java tests passed locally with the H2 test configuration. The seven timer tests cover validation, account isolation and deletion, project and ticket restrictions, competing starts, simultaneous stops and stop versus discard.
 
 The API tests use real registered accounts, sessions, and CSRF headers. Authentication coverage includes normalized/duplicate email, concurrent signup, validation, Argon2id storage, generic login failures, HttpOnly/SameSite cookie attributes, token hashing, exact fixed 30-day expiry with an injected clock, session-specific logout, invalid tokens, CSRF rejection, anonymous rejection, and cross-account reads, writes, lists, and assignment rejection. Account deletion tests check anonymous rejection, cookie expiration, revocation of both sessions, email reuse and removal of the user, project, ticket, time entry and session records. A second account can still retrieve its original project, ticket and time entry with their links intact.
 
@@ -200,6 +223,8 @@ Frontend browser checks are separate from Maven and use Node.js with an external
 ```sh
 node --test src/test/frontend/projects.test.cjs
 ```
+
+The browser suite checks the ticket picker in Start timer, keyboard selection and visible radio indicators in the demo, ticket editors and project filters. It also checks row selection and the empty, mixed and checked states of the project ticket table’s select-all control.
 
 To run the Timesheets browser flow, point it at a disposable local Workboard instance. The test creates a dedicated account and example entries.
 

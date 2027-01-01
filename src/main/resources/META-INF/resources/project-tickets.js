@@ -1,4 +1,4 @@
-function createProjectTickets({ api, searchApi, getProjects, projectsAvailable, getTicketUrlPrefix, statusLabels, openHistory, onProjectChange, onDeleted, onBusy }) {
+function createProjectTickets({ api, searchApi, getProjects, projectsAvailable, getTicketUrlPrefix, statusLabels, openHistory, onProjectChange, onDeleted, onBusy, warnOnDeletion }) {
     const view = document.querySelector('#project-tickets-view');
     const project = view.querySelector('#ticket-list-project');
     const search = view.querySelector('#ticket-list-search');
@@ -231,6 +231,7 @@ function createProjectTickets({ api, searchApi, getProjects, projectsAvailable, 
         dialog.querySelector('#delete-selected-tickets-description').textContent =
             'Selected tickets in ' + projectName + ' will be permanently deleted. Tickets with logged time will be kept.';
         dialog.returnValue = '';
+        warnOnDeletion(dialog, selected);
         dialog.showModal();
     });
 
