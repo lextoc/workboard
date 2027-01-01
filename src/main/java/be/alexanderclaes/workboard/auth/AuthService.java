@@ -133,6 +133,9 @@ public class AuthService {
             throw failure(401, "Authentication required.");
         }
 
+        entityManager.createQuery("DELETE FROM ActiveTimer t WHERE t.owner.id = :userId")
+                .setParameter("userId", userId).executeUpdate();
+
         entityManager.createQuery("""
                 DELETE FROM TimeEntry e
                 WHERE e.owner.id = :userId

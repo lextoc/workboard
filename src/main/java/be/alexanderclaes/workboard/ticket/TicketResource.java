@@ -304,6 +304,10 @@ public class TicketResource {
                 : ticket.getProject().getId();
 
         if (!Objects.equals(currentProjectId, request.projectId())) {
+            if (!entityManager.createQuery("SELECT t.id FROM ActiveTimer t WHERE t.ticket.id = :id", UUID.class)
+                    .setParameter("id", id).setMaxResults(1).getResultList().isEmpty()) {
+                throw conflict("Stop or discard the active timer before changing projects.");
+            }
             requireNoLoggedTime(id, "A ticket with logged time cannot change projects.");
             requireAvailableExternalNumber(ticket, project);
         }
@@ -331,6 +335,14 @@ public class TicketResource {
     public Response delete(@PathParam("id") UUID id) {
         Ticket ticket = requireOwnedTicket(id, LockModeType.PESSIMISTIC_WRITE);
         requireNoLoggedTime(id, "A ticket with logged time cannot be deleted.");
+
+        entityManager.createQuery("""
+                UPDATE ActiveTimer t SET t.ticket = NULL
+                WHERE t.ticket.id = :id AND t.owner.id = :ownerId
+                """)
+                .setParameter("id", id)
+                .setParameter("ownerId", currentUser.id())
+                .executeUpdate();
 
         entityManager.remove(ticket);
         return Response.noContent().build();

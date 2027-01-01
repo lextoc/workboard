@@ -124,6 +124,13 @@ public class ProjectResource {
     public Response delete(@PathParam("id") UUID id) {
         Project project = requireOwnedProject(id, LockModeType.PESSIMISTIC_WRITE);
 
+        if (!entityManager.createQuery("SELECT t.id FROM ActiveTimer t WHERE t.project.id = :id", UUID.class)
+                .setParameter("id", id).setMaxResults(1).getResultList().isEmpty()) {
+            return Response.status(Response.Status.CONFLICT)
+                    .entity(Map.of("message", "Stop or discard the active timer before deleting this project."))
+                    .build();
+        }
+
         boolean hasLoggedTime = !entityManager.createQuery("""
             SELECT e.id FROM TimeEntry e
             WHERE e.project.id = :projectId
