@@ -356,14 +356,24 @@ test('live timer on phones supports unticketed work and confirms discard', async
     await page.locator('#timer-form button[type=submit]').click();
     await expect(page.locator('#timer-caption')).toHaveText('01:02:03');
     assert.equal(state.timer.ticketId, null);
-    for (const width of [320, 375, 560, 768, 820, 1024, 1440]) {
+    for (const width of [320, 375, 390, 391, 560, 561, 640, 768, 800, 801, 820, 1000, 1001, 1024, 1440]) {
         await page.setViewportSize({ width, height: 680 });
         const header = page.locator('#workspace-header');
         assert.ok(await header.evaluate(el => el.scrollWidth <= el.clientWidth), 'header overflow at ' + width);
         const search = await page.locator('#open-command-palette').boundingBox();
         const trigger = await page.locator('#timer-trigger').boundingBox();
+        const brand = await page.locator('.workspace-header .brand').boundingBox();
+        assert.ok(brand.x + brand.width <= search.x, 'brand overlap at ' + width);
         assert.ok(search.x + search.width <= trigger.x, 'search overlap at ' + width);
     }
+    // Allow for wider timer digits across operating systems and font fallbacks.
+    await page.setViewportSize({ width: 768, height: 680 });
+    const widerDigits = await page.addStyleTag({ content: '#timer-caption { letter-spacing: 2px; }' });
+    const gap = await page.locator('#workspace-header').evaluate(header =>
+        header.querySelector('#timer-trigger').getBoundingClientRect().left
+        - header.querySelector('#open-command-palette').getBoundingClientRect().right);
+    assert.ok(gap > 0, 'search needs space beside a wider timer at 768px');
+    await widerDigits.evaluate(style => style.remove());
     await page.setViewportSize({ width: 320, height: 680 });
     await page.locator('#timer-trigger').click();
     await page.locator('#timer-discard').click();
