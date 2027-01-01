@@ -1007,12 +1007,13 @@ function closeTicketMenus(except) {
     });
 }
 
-function confirmDeletion(title, kind = 'ticket') {
+function confirmDeletion(title, kind = 'ticket', ticketId = null) {
     const dialog = document.querySelector('#delete-dialog');
     const returnFocus = document.activeElement.closest('.ticket')?.querySelector('.ticket-menu-trigger') ?? document.activeElement;
     document.querySelector('#delete-title').textContent = `Delete ${kind}?`;
     document.querySelector('#confirm-delete').textContent = `Delete ${kind}`;
     document.querySelector('#delete-description').textContent = `“${title}” will be permanently deleted.`;
+    if (ticketId) liveTimer.warnOnDeletion(dialog, new Map([[ticketId, { title }]]));
     dialog.returnValue = '';
     return new Promise(resolve => {
         dialog.addEventListener('close', () => {
@@ -1152,9 +1153,10 @@ function ticketCard(ticket) {
     remove.title = 'Delete ticket';
     remove.addEventListener('click', async () => {
         if (pendingTickets.has(id) || editingTickets.has(id) || refreshing) return;
-        if (!await confirmDeletion(ticket.title)) return;
+        if (!await confirmDeletion(ticket.title, 'ticket', id)) return;
         runCard(id, async () => {
             await api(`/${id}`, { method: 'DELETE' });
+            liveTimer.ticketDeleted(id);
             savedTickets.delete(id);
             card.remove();
             updateProjectFilter();
@@ -1222,6 +1224,7 @@ function ticketCard(ticket) {
     const metadata = element('div', 'ticket-activity');
     if (ticket.externalTicketNumber) metadata.append(boardTicketNumber(ticket));
     metadata.append(projectBadge);
+    if (ticket.projectId && projectCatalogReady) metadata.append(liveTimer.cardButton(ticket));
     const loggedTime = ticketTimeTotals.get(id);
     if (loggedTime > 0) {
         const label = timesheets.duration(loggedTime) + ' logged';
@@ -1354,6 +1357,7 @@ async function createTicket(title, status, projectId, onCreated) {
 }
 
 refreshButton.addEventListener('click', async () => {
+    void liveTimer.sync();
     if (!exportView.hidden) return timesheets.reloadExport();
     if (!projectTicketsView.hidden) {
         await loadProjects();
@@ -1772,6 +1776,7 @@ authPanel.addEventListener('close', () => {
 });
 
 function showSignedOut(message = '', error = false) {
+    liveTimer.reset();
     hideSnackbar();
     sessionGeneration++;
     currentAccount = null;
@@ -1834,6 +1839,7 @@ async function restoreSession() {
             throw new Error('The server returned an invalid account response.');
         }
         currentAccount = user;
+        void liveTimer.sync();
         dropdownStorageKey = `workboard.dropdowns.v1.${user.id}`;
         dropdownPreferences = readDropdownPreferences();
         selectBoardLane(dropdownPreferences.boardLane ?? statuses[0]);
@@ -2116,8 +2122,12 @@ const projectTickets = createProjectTickets({
     projectsAvailable: () => projectCatalogReady,
     openHistory: timesheets.showHistory,
     onProjectChange: id => history.replaceState(null, '', projectTicketsHash(id)),
+    warnOnDeletion: (dialog, selected) => liveTimer.warnOnDeletion(dialog, selected),
     onDeleted: ids => {
-        ids.forEach(id => savedTickets.delete(id));
+        ids.forEach(id => {
+            savedTickets.delete(id);
+            liveTimer.ticketDeleted(id);
+        });
         boardNeedsRefresh = true;
         if (!boardView.hidden) void loadTickets();
     },
@@ -2290,5 +2300,21 @@ document.querySelector('.skip-link').addEventListener('click', event => {
 window.addEventListener('popstate', () => {
     if (!currentAccount) return;
     setWorkspaceView(workspaceRoute(), { fromHistory: true });
+});
+const liveTimer = createLiveTimer({
+    searchApi, statusLabels: boardStatusLabels,
+    request: (path, options) => api(path, options, 'timers'),
+    account: () => currentAccount?.id,
+    projects: knownProjects,
+    defaultProject: () => timesheetsView.hidden ? projectFilter.value : timesheets.projectFilterId,
+    populateProjectSelect, showSnackbar,
+    saved() {
+        boardNeedsRefresh = true;
+        if (!boardView.hidden) void loadTickets();
+        if (!timesheetsView.hidden) void timesheets.reload();
+        if (!exportView.hidden) void timesheets.reloadExport();
+        if (!statisticsView.hidden) void statistics.reload();
+        if (!projectTicketsView.hidden) void projectTickets.load();
+    }
 });
 restoreSession();

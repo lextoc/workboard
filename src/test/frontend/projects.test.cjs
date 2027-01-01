@@ -21,7 +21,7 @@ let origin;
 
 before(async () => {
     server = http.createServer(async (request, response) => {
-        const files = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css',
+        const files = { '/': 'index.html', '/app.js': 'app.js', '/timer.js': 'timer.js', '/styles.css': 'styles.css',
             '/icons.js': 'icons.js', '/icons.svg': 'icons.svg', '/picker.js': 'picker.js', '/date-picker.js': 'date-picker.js', '/timesheets.js': 'timesheets.js', '/timesheet-export.js': 'timesheet-export.js', '/calendar.js': 'calendar.js',
             '/calendar.css': 'calendar.css', '/statistics.css': 'statistics.css', '/statistics.js': 'statistics.js', '/ticket-links.js': 'ticket-links.js', '/command-palette.js': 'command-palette.js', '/favicon.svg': 'favicon.svg', '/project-tickets.js': 'project-tickets.js',
             '/landing.css': 'landing.css', '/landing.js': 'landing.js', '/meadow.webp': 'meadow.webp', '/meadow-portrait.webp': 'meadow-portrait.webp',
@@ -100,6 +100,17 @@ async function workspace(t, options = {}) {
             if (id !== "search") state.writes.push({ resource, id, method, data });
         }
         const reply = (body, status = 200) => route.fulfill({ status, json: body });
+        if (resource === 'timers') {
+            if (method === 'GET') return state.timer ? reply(state.timer) : route.fulfill({ status: 204 });
+            if (!id) {
+                if (state.timer) return reply({ message: 'A timer is already running.' }, 409);
+                state.timer = { ...data, id: 'timer-one', startedAt: '2026-01-02T10:00:00Z', serverTime: '2026-01-02T11:02:03Z' };
+                return reply(state.timer, 201);
+            }
+            if (id !== state.timer?.id) return reply({ message: 'Timer not found.' }, 404);
+            state.timer = null;
+            return action === 'stop' ? reply({ id: 'entry-one' }) : route.fulfill({ status: 204 });
+        }
         if (resource === 'auth') {
             if (method !== 'GET') {
                 assert.equal(request.headers()['x-workboard-request'], '1');
@@ -257,6 +268,144 @@ async function workspace(t, options = {}) {
     }
     t.after(() => assert.deepEqual(errors, []));
     return { page, state };
+}
+
+test('live timer searches historical tickets by number, scopes by project and keeps edited activity', async t => {
+    const { page, state } = await workspace(t, { state: { historicalTickets: [
+        { id: 'old', title: 'Closed task', externalTicketNumber: 'WB-99', status: 'DONE', projectId },
+        { id: 'other', title: 'Other work', externalTicketNumber: 'WB-99', status: 'TODO', projectId: otherProjectId }
+    ] } });
+    await page.locator('#timer-trigger').click();
+    const search = page.locator('#timer-search');
+    await expect(search).toBeDisabled();
+    await choose(page.locator('#timer-project'), projectId);
+    await search.fill('WB-99');
+    await expect(page.locator('#timer-results button')).toHaveCount(1);
+    await expect(page.locator('#timer-results')).toContainText('Closed task');
+    await search.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#timer-title')).toHaveValue('Closed task');
+    await choose(page.locator('#timer-project'), otherProjectId);
+    await expect(page.locator('#timer-title')).toHaveValue('');
+    await expect(page.locator('#timer-selection')).toBeHidden();
+    await search.fill('Other work');
+    await page.locator('#timer-results button', { hasText: 'Other work' }).click();
+    await page.locator('#timer-title').fill('Review notes');
+    await page.locator('#timer-unlink').click();
+    await expect(page.locator('#timer-title')).toHaveValue('Review notes');
+    await page.locator('#timer-results button', { hasText: 'Other work' }).click();
+    await page.locator('#timer-form button[type=submit]').click();
+    await expect(page.locator('#timer-trigger')).toHaveClass(/running/);
+    assert.equal(state.timer.ticketId, 'other');
+    assert.equal(state.timer.projectId, otherProjectId);
+    assert.equal(state.timer.activityTitle, 'Review notes');
+});
+
+test('live timer warns only when deleting its linked ticket on the board or in bulk', async t => {
+    const { page, state } = await workspace(t);
+    await page.locator('.ticket-timer').click();
+    await page.locator('#timer-form button[type=submit]').click();
+    await expect(page.locator('#timer-trigger')).toHaveClass(/running/);
+    for (const id of [assignedId, unassignedId]) {
+        const card = page.locator('.ticket[data-ticket-id="' + id + '"]');
+        await card.locator('.ticket-menu-trigger').click();
+        await card.getByRole('button', { name: /Delete ticket/ }).click();
+        await expect(page.locator('#cancel-delete')).toBeFocused();
+        const warning = page.locator('#ticket-timer-warning');
+        if (id === assignedId) await expect(warning).toContainText('no linked ticket');
+        else await expect(warning).toBeHidden();
+        await page.locator('#cancel-delete').click();
+    }
+    state.historicalTickets = [{ id: 'old', title: 'Archived', projectId, status: 'DONE' }];
+    await chooseWorkspace(page, '#manage-projects');
+    await chooseManagedProject(page, projectId);
+    await page.getByRole('link', { name: 'View tickets' }).click();
+    await page.locator('#select-ticket-page').check();
+    await page.getByRole('button', { name: 'Delete selected' }).click();
+    await expect(page.locator('#bulk-timer-warning')).toContainText('“Assigned task” will leave its timer running');
+    await page.keyboard.press('Escape');
+    assert.equal(state.writes.filter(write => write.method === 'DELETE').length, 0);
+});
+
+test('live timer starts from a ticket, restores server elapsed time and saves once', async t => {
+    const { page, state } = await workspace(t);
+    await page.locator('.ticket-timer').click();
+    await expect(page.locator('#timer-title')).toHaveValue('Assigned task');
+    await expect(page.locator('#timer-project .picker-trigger')).toBeDisabled();
+    await page.locator('#timer-notes').fill('Review notes');
+    await page.locator('#timer-form button[type=submit]').click();
+    await expect(page.locator('#timer-caption')).toHaveText('01:02:03');
+    assert.deepEqual(state.writes[0].data, { projectId, ticketId: assignedId, activityTitle: 'Assigned task', description: 'Review notes' });
+    await expect(page.locator('#timer-caption')).toHaveText(/01:02:0[45]/);
+    await page.reload();
+    await expect(page.locator('#timer-caption')).toHaveText('01:02:03');
+    await page.locator('#timer-trigger').click();
+    await expect(page.locator('#timer-description')).toHaveText('Review notes');
+    await page.locator('#timer-stop').click();
+    await expect(page.locator('#timer-caption')).toHaveText('Start timer');
+    assert.equal(state.writes.length, 2);
+    assert.equal(state.writes[1].method, 'POST');
+    assert.equal(state.timer, null);
+});
+
+test('live timer on phones supports unticketed work and confirms discard', async t => {
+    const { page, state } = await workspace(t, { context: { viewport: { width: 320, height: 680 }, hasTouch: true } });
+    await page.locator('#timer-trigger').click();
+    await choose(page.locator('#timer-project'), projectId);
+    await page.locator('#timer-title').fill('On call');
+    await page.locator('#timer-form button[type=submit]').click();
+    await expect(page.locator('#timer-caption')).toHaveText('01:02:03');
+    assert.equal(state.timer.ticketId, null);
+    for (const width of [320, 375, 560, 768, 820, 1024, 1440]) {
+        await page.setViewportSize({ width, height: 680 });
+        const header = page.locator('#workspace-header');
+        assert.ok(await header.evaluate(el => el.scrollWidth <= el.clientWidth), 'header overflow at ' + width);
+        const search = await page.locator('#open-command-palette').boundingBox();
+        const trigger = await page.locator('#timer-trigger').boundingBox();
+        assert.ok(search.x + search.width <= trigger.x, 'search overlap at ' + width);
+    }
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.locator('#timer-trigger').click();
+    await page.locator('#timer-discard').click();
+    await page.locator('#timer-keep').click();
+    assert.equal(state.writes.length, 1);
+    await page.locator('#timer-discard').click();
+    await page.locator('#timer-confirm').click();
+    await expect(page.locator('#timer-caption')).toHaveText('Start timer');
+    assert.equal(state.writes[1].method, 'DELETE');
+});
+
+test('live timer reconciles a stale stop with the replacement timer', async t => {
+    const { page, state } = await workspace(t);
+    await page.locator('.ticket-timer').click();
+    await page.locator('#timer-form button[type=submit]').click();
+    await expect(page.locator('#timer-caption')).toHaveText('01:02:03');
+    await page.locator('#timer-trigger').click();
+    state.timer = { ...state.timer, id: 'replacement', activityTitle: 'New work' };
+    await page.locator('#timer-stop').click();
+    await expect(page.locator('#timer-dialog')).toBeHidden();
+    await expect(page.locator('#timer-trigger')).toHaveAttribute('title', /New work/);
+    assert.equal(state.writes[1].id, 'timer-one');
+});
+
+async function checkRadioGroup(group) {
+    const radios = group.getByRole('radio');
+    const original = await group.locator('input:checked').getAttribute('value');
+    const options = await radios.all();
+    assert.ok(options.length > 1);
+    for (const radio of options) {
+        await expect(radio).toHaveCSS('appearance', 'auto');
+        await expect(radio).toHaveCSS('opacity', '1');
+        await radio.check();
+        await expect(radio).toBeChecked();
+        await expect(group.locator('input:checked')).toHaveCount(1);
+    }
+    const last = options.at(-1);
+    const selected = await last.screenshot();
+    await last.press('ArrowLeft');
+    await expect(options.at(-2)).toBeChecked();
+    assert.ok(!selected.equals(await last.screenshot()), 'Selected and empty radios must look different');
+    await group.locator('input[value="' + original + '"]').check();
 }
 
 async function choose(picker, value) {
@@ -497,6 +646,23 @@ test('opens a project ticket directory, filters historical tickets and reports p
     const view = page.getByRole('region', { name: 'Tickets', exact: true });
     await expect(view.getByRole('heading', { name: 'Tickets' })).toBeFocused();
     await expect(view.getByText('1–25 of 26 tickets')).toBeVisible();
+    await checkRadioGroup(page.locator('#ticket-list-status'));
+    await expect(view.getByText('1–25 of 26 tickets')).toBeVisible();
+    const all = page.locator('#select-ticket-page');
+    const rows = view.locator('tbody input[type=checkbox]');
+    await expect(all).toHaveCSS('appearance', 'auto');
+    await expect(rows.first()).toHaveCSS('appearance', 'auto');
+    const empty = await all.screenshot();
+    await rows.first().press('Space');
+    await expect(all).toHaveJSProperty('indeterminate', true);
+    const mixed = await all.screenshot();
+    await all.check();
+    await expect(view.locator('tbody input:checked')).toHaveCount(25);
+    await expect(all).toHaveJSProperty('indeterminate', false);
+    const checked = await all.screenshot();
+    assert.ok(!empty.equals(mixed) && !checked.equals(mixed) && !checked.equals(empty));
+    await all.uncheck();
+    await expect(view.locator('tbody input:checked')).toHaveCount(0);
     await view.getByRole('checkbox', { name: 'Select Assigned task', exact: true }).check();
     await view.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(view.getByText('26 of 26 tickets')).toBeVisible();
@@ -650,7 +816,15 @@ test('keeps both navigation appearances across desktop, mobile, and reloads', as
     await expect(theme).toHaveAttribute('aria-pressed', 'false');
     await theme.click();
     await expect(theme).toHaveAttribute('aria-pressed', 'true');
-    await expect(header).toHaveCSS('background-color', 'rgb(23, 36, 59)');
+    async function expectContinuousBackground() {
+        await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(23, 36, 59)');
+        await expect(page.locator('body')).toHaveCSS('background-image', /linear-gradient/);
+        for (const surface of [header, page.locator('main')]) {
+            await expect(surface).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+            await expect(surface).toHaveCSS('background-image', 'none');
+        }
+    }
+    await expectContinuousBackground();
     await expect(page.locator('#board-view')).toHaveCSS('background-color', 'rgb(242, 245, 250)');
     await page.keyboard.press('Escape');
     await menu.click();
@@ -660,7 +834,7 @@ test('keeps both navigation appearances across desktop, mobile, and reloads', as
     await expect(menu).toBeHidden();
     await expect(account).toBeVisible();
     await page.reload();
-    await expect(header).toHaveCSS('background-color', 'rgb(23, 36, 59)');
+    await expectContinuousBackground();
     await account.click();
     await expect(theme).toHaveAttribute('aria-pressed', 'true');
     await theme.click();
@@ -1129,6 +1303,8 @@ test('moves, times and resets demo tickets without accessing private resources',
 
     const title = 'Review the release notes';
     await page.locator('#demo-add').click();
+    await checkRadioGroup(page.locator('#demo-projects'));
+    await checkRadioGroup(page.locator('#demo-status'));
     await page.locator('#demo-title').fill(title);
     await page.locator('#demo-minutes').fill('75');
     await page.locator('#demo-editor').getByRole('button', { name: 'Save ticket' }).click();
@@ -1454,6 +1630,7 @@ test('creates a ticket from the board toolbar with the active project and chosen
     assert.equal(state.writes.length, 0);
     await title.fill('Follow up on the release');
     await expect(title).not.toHaveAttribute('aria-invalid', 'true');
+    await checkRadioGroup(page.locator('#new-ticket-status'));
     await dialog.getByRole('radio', { name: 'In progress' }).check();
     await capture(page, 'quick-ticket-composer');
     await dialog.getByRole('button', { name: 'Create ticket' }).click();
@@ -1736,6 +1913,7 @@ test('edits ticket status and blocking from a mobile calendar entry, then return
     const editTicket = editor.getByRole('button', { name: 'Edit ticket', exact: true });
     await editTicket.click();
     const history = page.getByRole('dialog', { name: 'Time history' });
+    await checkRadioGroup(page.locator('#history-ticket-status'));
     await history.getByRole('radio', { name: 'In progress' }).check();
     await history.getByRole('button', { name: 'Blocked', exact: true }).click();
     await history.getByRole('button', { name: 'Save ticket', exact: true }).click();

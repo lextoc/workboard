@@ -39,7 +39,7 @@ A learning project for a ticket board with TODO, DOING, and DONE columns. The ow
 - Submit new tickets with Create ticket or Ctrl/⌘ + Enter. The actions panel contains a shortened UUID reference; the full identifier is retained in API requests and available in the reference tooltip.
 - Submit blocking requests, record or edit a blocking reason, and unblock tickets.
 - Use Refresh board beside the Board heading to load the current server state.
-- Workboard uses a light workspace regardless of system appearance. Switch on Dark navigation in the account menu for the navy header and navigation.
+- With **Dark navigation** enabled, the header and desktop sidebar share a continuous geometric background around the light content panels.
 - Persist tickets through a JSON REST API, with UUID identifiers.
 - Show project names on ticket cards and filter the board by all projects, a specific project, or unassigned tickets. Column counts reflect the current filter.
 - Search titles, external ticket numbers, project names, blocking reasons, and ticket IDs with case-insensitive, multiword matching. Every word must appear somewhere on the ticket. Literal punctuation is supported. Matches are highlighted safely as text. Press `/` outside text fields to focus Board search, Enter to focus the first result, and Escape to clear the query.
@@ -186,7 +186,11 @@ On the packaged app with PostgreSQL 14.24, two concurrent edits using the same v
 
 ## Live timer API
 
-The authenticated timer API supports one running timer per account. The frontend does not yet expose timer controls.
+Use **Start timer** in the signed-in header to track a project activity, or select the play button on an assigned Board card to link the timer to that ticket. Choose an activity and optional notes. The header shows elapsed time across workspace pages and restores the running timer after reload. Open it to **Stop and save** a time entry or **Discard** after confirmation. The timer continues when the browser closes.
+
+In **Start timer**, choose a project and search its optional **Ticket** field by title or external number, including older Done tickets. Select a result to fill an empty activity, then edit it as needed. Changing projects clears the ticket. **Remove** unlinks the ticket while keeping a custom activity.
+
+Each account can run one timer. Tabs in the same browser notify one another when the timer changes. Workboard also checks the server when the tab regains focus or becomes visible and on workspace refresh. Changes on another device may take until the next check to appear.
 
 | Request | Result |
 |---|---|
@@ -199,7 +203,7 @@ Start requires a `projectId` and a nonblank `activityTitle` of up to 200 charact
 
 Start and current return the activity fields plus `id`, `startedAt` and `serverTime`. Subtract `startedAt` from `serverTime` for the elapsed time at response creation, then advance the display with a local monotonic clock. The backend sets both ends of the saved interval. Running timers do not contribute to time totals.
 
-An active timer prevents deleting its project or moving its ticket to another project (409). Deleting an otherwise deletable ticket detaches the timer and preserves its activity and project. Account deletion removes the timer.
+An active timer prevents deleting its project or moving its ticket to another project (409). Board and bulk deletion confirmations warn when a selected ticket has a running timer. Deleting that ticket leaves the timer running with its activity and project. Stopping it saves an entry without a ticket. Account deletion removes the timer.
 
 ## Build and test
 
@@ -219,6 +223,8 @@ Frontend browser checks are separate from Maven and use Node.js with an external
 ```sh
 node --test src/test/frontend/projects.test.cjs
 ```
+
+The browser suite checks the ticket picker in Start timer, keyboard selection and visible radio indicators in the demo, ticket editors and project filters. It also checks row selection and the empty, mixed and checked states of the project ticket table’s select-all control.
 
 To run the Timesheets browser flow, point it at a disposable local Workboard instance. The test creates a dedicated account and example entries.
 

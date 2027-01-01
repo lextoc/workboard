@@ -7,10 +7,10 @@
     <title>Workboard</title>
     <meta name="description" content="Organize project tickets, track time, and plan your week with Workboard. Try the interactive board and timesheets without an account.">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=delete-account">
+    <link rel="stylesheet" href="styles.css?v=timer-warning">
     <link rel="stylesheet" href="calendar.css?v=entry-planner">
     <link rel="stylesheet" href="statistics.css?v=type-scale">
-    <link rel="stylesheet" href="landing.css?v=legal">
+    <link rel="stylesheet" href="landing.css?v=native-choices">
     <script src="icons.js?v=9" defer></script>
     <script src="picker.js?v=context-menus" defer></script>
     <script src="date-picker.js?v=date-years" defer></script>
@@ -20,9 +20,10 @@
     <script src="timesheets.js?v=save-snackbar" defer></script>
     <script src="command-palette.js?v=entity-search" defer></script>
     <script src="statistics.js?v=entity-search" defer></script>
-    <script src="project-tickets.js?v=entity-search" defer></script>
+    <script src="project-tickets.js?v=timer-warning" defer></script>
     <script src="landing.js?v=1" defer></script>
-    <script src="app.js?v=delete-account" defer></script>
+    <script src="timer.js?v=timer-warning" defer></script>
+    <script src="app.js?v=timer-warning" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#board" hidden>Skip to board</a>
@@ -36,6 +37,9 @@
         <span>Search Workboard</span><kbd aria-hidden="true">⌘ K</kbd>
     </button>
     <div id="workspace-account" class="workspace-account" hidden>
+        <button id="timer-trigger" type="button" class="quiet" aria-haspopup="dialog" aria-controls="timer-dialog" aria-label="Start timer">
+            <span class="timer-mark" aria-hidden="true"></span><span id="timer-caption">Start timer</span>
+        </button>
         <button id="account-trigger" type="button" class="quiet" aria-label="Account menu" aria-controls="account-menu" aria-expanded="false" title="Account menu">
             <span id="account-avatar" aria-hidden="true"></span><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="icons.svg?v=5#chevron-down"></use></svg>
         </button>
@@ -583,13 +587,55 @@
     </section>
     </div>
 </main>
-<dialog id="delete-selected-tickets-dialog" aria-labelledby="delete-selected-tickets-title" aria-describedby="delete-selected-tickets-description">
+<dialog id="delete-selected-tickets-dialog" aria-labelledby="delete-selected-tickets-title" aria-describedby="delete-selected-tickets-description bulk-timer-warning">
     <h2 id="delete-selected-tickets-title"></h2>
     <p id="delete-selected-tickets-description"></p>
+    <p id="bulk-timer-warning" class="timer-warning" role="status" hidden></p>
     <form method="dialog" class="dialog-actions">
         <button class="secondary" value="cancel" autofocus>Cancel</button>
         <button id="confirm-delete-selected-tickets" class="destructive" value="delete"></button>
     </form>
+</dialog>
+<dialog id="timer-dialog" aria-labelledby="timer-heading">
+    <div class="dialog-heading">
+        <h2 id="timer-heading">Start timer</h2>
+        <button id="timer-close" class="quiet icon-button dialog-close" type="button" aria-label="Close timer"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="icons.svg?v=9#close"></use></svg></button>
+    </div>
+    <form id="timer-form">
+        <div><label for="timer-project">Project</label><project-picker id="timer-project"></project-picker></div>
+        <div id="timer-picker">
+            <div id="timer-find">
+                <label for="timer-search">Ticket (optional)</label>
+                <input id="timer-search" type="search" autocomplete="off" placeholder="Search title or number" aria-controls="timer-results" aria-describedby="timer-lookup">
+                <p id="timer-lookup" class="hint" role="status"></p>
+                <ul id="timer-results" class="entry-ticket-results" aria-label="Matching tickets"></ul>
+            </div>
+            <div id="timer-selection" hidden>
+                <div><strong>Linked ticket</strong><p id="timer-link"></p></div>
+                <button id="timer-unlink" class="quiet" type="button">Remove</button>
+            </div>
+        </div>
+        <div><label for="timer-title">Activity</label><input id="timer-title" maxlength="200" required placeholder="What are you working on?"></div>
+        <div><label for="timer-notes">Notes (optional)</label><textarea id="timer-notes" maxlength="10000" rows="3"></textarea></div>
+        <button class="create-action" type="submit">Start timer</button>
+    </form>
+    <div id="timer-running" hidden>
+        <div class="timer-summary">
+            <div id="timer-duration" role="timer"></div>
+            <strong id="timer-activity"></strong>
+            <p id="timer-context"></p>
+        </div>
+        <p id="timer-description"></p>
+        <p id="timer-warning" hidden>Discard this timer? No time will be logged.</p>
+        <div class="dialog-actions">
+            <button type="button" class="quiet danger" id="timer-discard">Discard</button>
+            <button type="button" id="timer-stop"><span class="timer-square" aria-hidden="true"></span>Stop and save</button>
+            <button type="button" class="secondary" id="timer-keep" hidden>Keep running</button>
+            <button type="button" class="destructive" id="timer-confirm" hidden>Discard timer</button>
+        </div>
+    </div>
+    <p id="timer-error" role="alert" hidden></p>
+    <button id="timer-retry" type="button" class="secondary" hidden>Retry</button>
 </dialog>
 <dialog id="new-ticket-dialog" aria-labelledby="new-ticket-heading">
     <div class="dialog-heading">
@@ -651,9 +697,10 @@
         <button id="confirm-delete-account" type="button" class="destructive">Delete account</button>
     </div>
 </dialog>
-<dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
+<dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description ticket-timer-warning">
     <h2 id="delete-title">Delete ticket?</h2>
     <p id="delete-description"></p>
+    <p id="ticket-timer-warning" class="timer-warning" role="status" hidden></p>
     <div class="dialog-actions"><button id="cancel-delete" type="button" class="secondary" autofocus>Cancel</button><button id="confirm-delete" type="button" class="destructive">Delete ticket</button></div>
 </dialog>
 <dialog id="time-export" aria-labelledby="time-export-heading">
